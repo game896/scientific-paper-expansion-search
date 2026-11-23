@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     relevance_threshold: float = Field(default=0.80, ge=0.0, le=1.0)  # accepted without asking the LLM
     relevance_floor: float = Field(default=0.70, ge=0.0, le=1.0)  # rejected without asking the LLM
 
+    web_port: int = Field(default=8000, ge=1, le=65535)
+
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     @model_validator(mode="after")
