@@ -91,6 +91,19 @@ class ChromaStore:
             log.exception("Chroma get failed")
             raise StoreError("Reading from the vector store failed. See the log for details.") from exc
 
+    def list_items(self, type: EntityType) -> list[Item]:
+        try:
+            result = self._collection.get(where={"type": type}, include=["documents", "metadatas", "embeddings"])
+        except Exception as exc:
+            log.exception("Chroma list failed")
+            raise StoreError("Reading from the vector store failed. See the log for details.") from exc
+        items = []
+        for i, item_id in enumerate(result["ids"]):
+            meta = dict(result["metadatas"][i])
+            items.append(Item(id=item_id, type=meta.pop("type"), text=result["documents"][i],
+                              vector=[float(x) for x in result["embeddings"][i]], metadata=meta))
+        return items
+
     def count(self, type: EntityType | None = None) -> int:
         if type is None:
             return self._collection.count()

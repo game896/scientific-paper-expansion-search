@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Map of authors{% endblock %}
+{% block content %}
+  <h2>Map of authors</h2>
+  <p class="muted">Authors with similar research are close together, and each is linked to its closest authors by meaning.
+    The size of a point is the number of the author's papers in the database. Click a point to open the author.</p>
+  <p id="status" class="muted">Computing the map. The first time this can take up to a minute...</p>
+  <div id="plot" style="width:100%;height:640px"></div>
+  <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+  <script>
+    const status = document.getElementById("status");
+    fetch("/map/data")
+      .then(r => r.json())
+      .then(data => {
+        if (!data.nodes) { status.textContent = data.message; return; }
+        if (typeof Plotly === "undefined") { status.textContent = "The plotting library could not be loaded (no access to cdn.jsdelivr.net?)."; return; }
+        const nodes = data.nodes;
+        status.textContent = nodes.length + " authors, " + data.links.length + " links";
+        const lx = [], ly = [];
+        for (const [a, b] of data.links) { lx.push(nodes[a].x, nodes[b].x, null); ly.push(nodes[a].y, nodes[b].y, null); }
+        const links = { type: "scatter", mode: "lines", x: lx, y: ly, hoverinfo: "skip",
+                        line: { color: "rgba(140,140,140,0.35)", width: 1 } };
+        const points = {
+          type: "scatter", mode: "markers+text",
+          x: nodes.map(n => n.x), y: nodes.map(n => n.y),
+          text: nodes.map(n => n.label), textposition: "top center", textfont: { size: 11 },
+          customdata: nodes.map(n => n.href),
+          hovertext: nodes.map(n => n.name + " (" + n.papers + " papers)"), hoverinfo: "text",
+          marker: { size: nodes.map(n => 8 + 5 * Math.sqrt(n.papers)), color: "#2b59c3", opacity: 0.8,
+                    line: { color: "#fff", width: 1 } },
+        };
+        const fg = getComputedStyle(document.body).color;
+        const layout = { showlegend: false, hovermode: "closest", margin: { l: 10, r: 10, t: 10, b: 10 },
+                         paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)", font: { color: fg },
+                         xaxis: { visible: false }, yaxis: { visible: false } };
+        const plot = document.getElementById("plot");
+        Plotly.newPlot(plot, [links, points], layout, { displaylogo: false, responsive: true });
+        plot.on("plotly_click", e => { const href = e.points[0].customdata; if (href) window.location.href = href; });
+      })
+      .catch(() => { status.textContent = "The map could not be loaded."; });
+  </script>
+{% endblock %}

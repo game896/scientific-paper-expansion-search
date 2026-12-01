@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}{{ author_name }}{% endblock %}
+{% block content %}
+  <h2>{{ author_name }}</h2>
+  {% if records > 1 %}<p class="muted">Shown as one author: {{ records }} records with the same name after removing accents and hyphen differences.</p>{% endif %}
+  {% if profile %}<p>{{ profile }}</p>{% else %}<p class="muted">No description yet: it is written once an author has at least two accepted papers.</p>{% endif %}
+
+  <h2>Papers by this author ({{ papers|length }}, exact)</h2>
+  {% if papers %}
+    <ul>
+      {% for p in papers %}
+        <li>{{ p.title }}{% if p.year or p.journal %} <span class="muted">({{ p.year or "" }}{% if p.year and p.journal %}, {% endif %}{{ p.journal or "" }})</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">None recorded.</p>
+  {% endif %}
+
+  {% if profile %}
+    <h2>Closest authors (by meaning)</h2>
+    <ol>
+      {% for c in nearby_authors %}
+        <li><a href="{{ c.href }}">{{ c.title }}</a> <span class="score">({{ "%.3f"|format(c.score) }})</span>{% if c.details %}<div class="muted">{{ c.details }}</div>{% endif %}</li>
+      {% endfor %}
+    </ol>
+    <h2>Closest papers (by meaning)</h2>
+    <ol>
+      {% for c in nearby_papers %}
+        <li>{{ c.title }} <span class="score">({{ "%.3f"|format(c.score) }})</span>{% if c.details %}<div class="muted">{{ c.details }}</div>{% endif %}</li>
+      {% endfor %}
+    </ol>
+  {% endif %}
+{% endblock %}

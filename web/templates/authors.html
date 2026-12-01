@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Authors: {{ name }}{% endblock %}
+{% block content %}
+  <h2>Authors matching "{{ name }}"</h2>
+  {% if matches %}
+    <p class="muted">{{ total }} found, matched exactly on the name (accents and hyphen types are ignored).</p>
+    <ul>
+      {% for m in matches %}
+        <li><a href="{{ m.href }}">{{ m.name }}</a> <span class="score">({{ m.papers }} papers in the database{% if m.records > 1 %}, {{ m.records }} records with the same name{% endif %})</span></li>
+      {% endfor %}
+    </ul>
+  {% elif name %}
+    <p>No author with that name in the database.</p>
+  {% endif %}
+{% endblock %}
