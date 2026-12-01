@@ -1,6 +1,6 @@
--upiti ka bazi da moze da se dobije: relevantne casopise, autore, radove
--neka se moze videti rangiranost
--za odredjenog autora pretraga njemu bliskih autora, publikacija
--deo upita je egzaktan (radovi nekog autora)
--unifikacija podataka kada iz baze izvucemo (savic, savić) ali se za ovo misli kad se dobije iz baze da se unificira, u bazi moze biti neunificirano
--mapa bliskih autora, radova sa razlicitim velicinama tacaka (koliko je koji autor bitan u celoj bazi)
+1-upiti ka bazi da moze da se dobije: relevantne casopise, autore, radove
+1-neka se moze videti rangiranost
+0-za odredjenog autora pretraga njemu bliskih autora, publikacija
+0-deo upita je egzaktan (radovi nekog autora)
+0-unifikacija podataka kada iz baze izvucemo (savic, savić) ali se za ovo misli kad se dobije iz baze da se unificira, u bazi moze biti neunificirano
+0-mapa bliskih autora, radova sa razlicitim velicinama tacaka (koliko je koji autor bitan u celoj bazi)

@@ -1,72 +1,16 @@
-# EMPG collector
+# Dnevnik
 
-The program collects scientific papers from one subfield (case study: the European Mathematical Psychology Group), decides which of them belong to the field and stores them in a local database as vectors. The idea and the workflow are described in [design.md](design.md).
+- Istražio sam kako embedding može da predstavi radove, autore, časopise i pojmove u jednom prostoru, gde se povezanost računa kao sličnost.
+- Radove preuzimam iz OpenAlex-a na osnovu ručnog početnog skupa: opis oblasti, autori, radovi i ključne reči.
+- Pretraga autora po imenu je ponekad nalazila pogrešan profil, pa sam za početne autore zadao tačan OpenAlex ID.
+- Probao sam jedan prag sličnosti sa opisom oblasti, ali nije razdvajao šum od pravih radova, pa sam uveo dva praga, a srednje slučajeve presuđuje Gemini.
+- Gemini iz prihvaćenih radova izvlači pojmove i piše kratke opise autora i časopisa.
+- Oblast se sama širi preko autora koji se pojave u više prihvaćenih radova.
+- Zapise čuvam u Chromi kao tekst, vektor i podatke za prikaz, bez sačuvanih veza.
+- Naišao sam na ograničenje besplatnog Gemini nivoa (oko 100 embeddinga u minuti), pa program sam usporava.
+- Napravio sam stranicu za pretragu po značenju, sa rezultatima rangiranim po sličnosti.
+- Za tačne upite (autor po imenu, radovi autora) koristim pomoćni fajl sa evidencijom prikupljanja (state.json), jer u Chromi nema veze autor–rad, a autori bez opisa u njoj ne postoje. Za ovaj obim je dovoljno; za veći bi bila bolja mala SQLite tabela autora i autorstva.
+- Napravio sam stranicu autora: tačan spisak njegovih radova i najbliži autori i radovi po značenju.
+- Imena autora ujednačavam samo pri prikazu (bez kvačica, mala slova, ista crtica), a baza ostaje neizmenjena. Autori sa istim ujednačenim imenom prikazuju se kao jedan, sa zbirom radova; mana je što se tako mogu spojiti dve različite osobe istog imena.
+- Napravio sam mapu autora: položaj po sličnosti opisa (UMAP), linije ka tri najbliža autora po značenju, a veličina tačke je broj autorovih radova u bazi.
 
-## Running
-
-The Gemini key is set in the `.env` file (an example configuration is in `.env.example`):
-
-```
-GEMINI_API_KEY=your_key_here
-```
-
-Collection is started with the `run` command, where the number is the maximum number of new papers to collect:
-
-```
-run 25
-```
-
-When `run` is started without a number, the program prints how it is used. The starting set (field, authors, papers, keywords) is in `seed.yaml`.
-
-## How it works
-
-1. The field description from `seed.yaml` is turned into a list of numbers (an embedding).
-2. Papers by the seed authors, the seed papers and keyword search results are fetched from OpenAlex.
-3. The title and abstract of each paper are turned into a list of numbers and compared with the field description. A close paper is accepted, a distant one is rejected, and for borderline cases Gemini decides whether the paper belongs to the field.
-4. For an accepted paper, Gemini extracts concepts, and for authors and journals that appear repeatedly it writes short descriptions.
-5. Authors who appear in three accepted papers become a source of new papers, so the field expands on its own.
-
-## What is stored in the database
-
-Data is stored in two places in the `data/` folder.
-
-**`data/chroma` is the database.** It holds four kinds of records with the same shape: **an id, a text, a list of 768 numbers (the vector) and a few fields for display.** The vector is computed from the text, so texts with similar meaning have similar numbers. Relations between records are not stored; they are computed as closeness of vectors.
-
-Paper (the text is the title and abstract):
-
-```
-id:      paper:W2045968318
-text:    The Diffusion Decision Model: Theory and Data for Two-Choice Decision Tasks
-         The diffusion decision model allows detailed explanations of behavior in ...
-vector:  [-0.013, 0.005, 0.005, -0.106, 0.014, ...]   (768 numbers)
-fields:  year 2007, journal Neural Computation, authors "Roger Ratcliff; Gail McKoon",
-         doi 10.1162/neco.2008.12-06-420, relevance 0.8276, concepts "diffusion decision model; drift rate; ..."
-```
-
-Concept (the text is a definition written by Gemini):
-
-```
-id:      concept:diffusion-decision-model
-text:    diffusion decision model: A mathematical framework for modeling two-choice decision tasks ...
-vector:  [-0.005, -0.011, 0.001, -0.114, 0.011, ...]
-fields:  name "diffusion decision model"
-```
-
-Author (the text is a description Gemini writes from the author's papers):
-
-```
-id:      author:A5024018318
-text:    Roger Ratcliff focuses on understanding cognitive processing in two-choice decision tasks ...
-vector:  [-0.029, 0.033, 0.016, -0.081, -0.025, ...]
-fields:  name "Roger Ratcliff", papers 20
-```
-
-A journal has the same shape as an author (id `journal:S35223124`, the text describes what it publishes). The author names in a paper's fields are for display only; the "author - paper" relation is not recorded anywhere.
-
-**`data/state.json` is a helper file** the program uses between runs. It records the date of the last run, the authors already fetched and, for every author and journal, the accepted papers they appeared in. These counts decide when an author gets a description and when they become a source of new papers.
-
-```
-"authors": { "A5xxxxxxxxx": { "name": "Gail McKoon", "paper_ids": ["paper:W1", "paper:W2", "paper:W3"] } }
-```
-
-Deleting the `data/` folder starts the collection from the beginning.
