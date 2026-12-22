@@ -7,8 +7,12 @@ class AuthorRef(BaseModel):
 
 
 class JournalRef(BaseModel):
+    """Where a paper was published. Not always a journal: kind is "journal", "repository" (e.g. a preprint
+    server), "conference", "book series" and so on, as OpenAlex reports it."""
+
     source_id: str
     name: str
+    kind: str = ""
 
 
 class Paper(BaseModel):
@@ -20,6 +24,7 @@ class Paper(BaseModel):
     authors: list[AuthorRef] = []
     journal: JournalRef | None = None
     topics: list[str] = []
+    references: list[str] = []  # ids of the works this paper cites
 
 
 class AuthorMatch(BaseModel):

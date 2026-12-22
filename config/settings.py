@@ -24,14 +24,22 @@ class Settings(BaseSettings):
     embedding_dimensions: int = Field(default=768, gt=0, le=3072)
     embedding_texts_per_minute: int = Field(default=90, gt=0)
     openalex_email: str = ""
+    openalex_api_key: str = ""  # without it OpenAlex requests share a small free daily budget per IP
 
     chroma_path: Path = Path("data/chroma")
     seed_path: Path = Path("seed.yaml")
     state_path: Path = Path("data/state.json")
 
+    # the starting point: talks of the EMPG 2026 meeting (Indico JSON export), saved to a file on first use
+    conference_export_url: str = "https://conferences.uibk.ac.at/export/event/117.json?detail=contributions"
+    conference_path: Path = Path("data/conference.json")
+    # where collection starts: the conference talks (then growth by references), or seed.yaml (growth by authors)
+    seed_source: Literal["conference", "yaml"] = "conference"
+
     max_papers: int = Field(default=3000, gt=0)
-    relevance_threshold: float = Field(default=0.80, ge=0.0, le=1.0)  # accepted without asking the LLM
-    relevance_floor: float = Field(default=0.70, ge=0.0, le=1.0)  # rejected without asking the LLM
+    # mean similarity to the 3 closest conference abstracts; calibrated on accepted papers vs. keyword-search noise
+    relevance_threshold: float = Field(default=0.86, ge=0.0, le=1.0)  # accepted without asking the LLM
+    relevance_floor: float = Field(default=0.80, ge=0.0, le=1.0)  # rejected without asking the LLM
 
     web_port: int = Field(default=8000, ge=1, le=65535)
 

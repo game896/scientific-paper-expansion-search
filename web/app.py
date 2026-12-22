@@ -9,7 +9,7 @@ from embeddings import Embedder, EmbeddingError
 from pipeline.errors import PipelineError
 from pipeline.state import State, load_state
 from store import EntityType, Hit, StoreError, VectorStore
-from web.authormap import AuthorMap
+from web.authormap import AuthorMap, PaperMap
 from web.names import normalize_name
 
 log = logging.getLogger(__name__)
@@ -92,6 +92,13 @@ def create_app(embedder: Embedder, store: VectorStore, field_name: str, state_pa
     @app.get("/", response_class=HTMLResponse)
     def home(request: Request) -> HTMLResponse:
         return page(request, "search.html", groups=None, error=None)
+
+    @app.get("/selectivity", response_class=HTMLResponse)
+    def selectivity(request: Request) -> HTMLResponse:
+        """How selective the collection is: of the new candidates each source brought, how many entered."""
+        state = read_state()
+        rows = [{"source": source, **s.model_dump(), "new": s.new, "rate": s.rate} for source, s in state.selectivity.items()]
+        return page(request, "selectivity.html", rows=rows, last_run=state.last_run)
 
     @app.get("/search", response_class=HTMLResponse)
     def search(request: Request, q: str = "") -> HTMLResponse:
@@ -181,21 +188,24 @@ def create_app(embedder: Embedder, store: VectorStore, field_name: str, state_pa
             nearby_papers=nearby_papers,
         )
 
-    author_map = AuthorMap(store, state_path)
+    maps = {"authors": AuthorMap(store, state_path), "papers": PaperMap(store, state_path)}
 
     @app.get("/map", response_class=HTMLResponse)
     def map_page(request: Request) -> HTMLResponse:
         return page(request, "map.html")
 
     @app.get("/map/data")
-    def map_data() -> JSONResponse:
+    def map_data(kind: str = "authors") -> JSONResponse:
+        chosen = maps.get(kind)
+        if chosen is None:
+            return JSONResponse({"nodes": None, "message": "Unknown map."}, status_code=404)
         try:
-            data = author_map.data()
+            data = chosen.data()
         except StoreError as exc:
-            log.warning("Author map failed: %s", exc)
+            log.warning("Map of %s failed: %s", kind, exc)
             return JSONResponse({"nodes": None, "message": "The database is temporarily unavailable."}, status_code=503)
         if data is None:
-            return JSONResponse({"nodes": None, "message": "Not enough authors with a description yet."})
+            return JSONResponse({"nodes": None, "message": f"Not enough {kind} in the database yet."})
         return JSONResponse(data)
 
     return app

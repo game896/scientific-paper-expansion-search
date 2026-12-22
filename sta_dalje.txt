@@ -1,6 +1,24 @@
 1-upiti ka bazi da moze da se dobije: relevantne casopise, autore, radove
 1-neka se moze videti rangiranost
-0-za odredjenog autora pretraga njemu bliskih autora, publikacija
-0-deo upita je egzaktan (radovi nekog autora)
-0-unifikacija podataka kada iz baze izvucemo (savic, savić) ali se za ovo misli kad se dobije iz baze da se unificira, u bazi moze biti neunificirano
-0-mapa bliskih autora, radova sa razlicitim velicinama tacaka (koliko je koji autor bitan u celoj bazi)
+1-za odredjenog autora pretraga njemu bliskih autora, publikacija
+1-deo upita je egzaktan (radovi nekog autora)
+1-unifikacija podataka kada iz baze izvucemo (savic, savić) ali se za ovo misli kad se dobije iz baze da se unificira, u bazi moze biti neunificirano
+1-mapa bliskih autora, radova sa razlicitim velicinama tacaka (koliko je koji autor bitan u celoj bazi)
+
+NOVO
+
+https://conferences.uibk.ac.at/event/117/ - ovo koristiti za seed
+-kako poboljsati rast da se ne olabavi
+-identifikovati casopise i konferencije i preko njih
+
+-mesto na koji se inicijalno trazi je sajt casopisa ili konferencije (ne openalex), onda preko referenci da se siri 
+-uslov za ulazak u bazu je apstrakt (casopoisa?)
+
+NOVO NOVO
+
+-sirenje preko novih issue casopisa (novi koji su izasli a nisu u bazi itd)
+-proba sirenja tako sto se krene sa casopisom iz 2020 na primer pa da vidimo da li ce stici do poslednjeg izdanja
+-evidentiranje koliko je selektivan tj. broji se koliko se radova dobavlja
+-skroller selektivnost na mapi autora kao da se bira koliko ce se njih pojavljivati (i radova? <- ovo je prvo rekao)
+
+

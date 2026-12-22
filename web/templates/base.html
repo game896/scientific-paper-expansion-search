@@ -18,11 +18,14 @@
   ol, ul { margin: 0; padding-left: 24px; }
   li { margin: 6px 0; }
   .score { color: #888; font-size: .85rem; }
+  table { border-collapse: collapse; font-size: .92rem; }
+  th, td { padding: 4px 10px 4px 0; text-align: right; border-bottom: 1px solid #8884; }
+  th:first-child, td:first-child { text-align: left; }
 </style>
 </head>
 <body>
   <h1><a href="/">{{ field }}: search</a></h1>
-  <div class="muted">{% for label, n in counts.items() %}{{ n }} {{ label|lower }}{% if not loop.last %}, {% endif %}{% endfor %} · <a href="/map">Map of authors</a></div>
+  <div class="muted">{% for label, n in counts.items() %}{{ n }} {{ label|lower }}{% if not loop.last %}, {% endif %}{% endfor %} · <a href="/map">Map</a> · <a href="/selectivity">Selectivity</a></div>
 
   <form action="/search" method="get">
     <input type="search" name="q" value="{{ q }}" placeholder="Search by meaning, e.g. evidence accumulation models">

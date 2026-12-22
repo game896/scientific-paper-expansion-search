@@ -13,4 +13,12 @@
 - Napravio sam stranicu autora: tačan spisak njegovih radova i najbliži autori i radovi po značenju.
 - Imena autora ujednačavam samo pri prikazu (bez kvačica, mala slova, ista crtica), a baza ostaje neizmenjena. Autori sa istim ujednačenim imenom prikazuju se kao jedan, sa zbirom radova; mana je što se tako mogu spojiti dve različite osobe istog imena.
 - Napravio sam mapu autora: položaj po sličnosti opisa (UMAP), linije ka tri najbliža autora po značenju, a veličina tačke je broj autorovih radova u bazi.
+- Početak sam promenio na konferenciju EMPG 2026: izlaganja preuzimam iz Indico izvoza, a za svako izlaganje uzimam najbliži objavljeni rad. Stari početni skup sam premestio u poseban folder.
+- Relevantnost sada računam kao prosek sličnosti sa tri najbliža apstrakta izlaganja, a rad bez apstrakta ne ulazi.
+- Oblast se širi preko referenci prihvaćenih radova, najviše dva koraka unazad.
+- Za OpenAlex sam dodao API ključ, jer je besplatna dnevna kvota bez ključa brzo potrošena.
+- Beležim selektivnost: koliko radova je svaki izvor doneo i koliko ih je ušlo.
+- Reference vode samo ka starijim radovima, pa sam dodao praćenje novih izdanja časopisa koji već imaju bar tri prihvaćena rada.
+- Izlaganja pretražujem samo jednom, jer su ponovne pretrage donosile nevezane novije radove.
+- Na mapu sam dodao radove i klizač: za autore po broju radova, za radove po oceni relevantnosti.
 

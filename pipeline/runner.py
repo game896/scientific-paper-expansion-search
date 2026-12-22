@@ -1,24 +1,29 @@
 import logging
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
+from conference import Talk
 from config import Seed, Settings
 from embeddings import Embedder
 from enrich import Enricher
 from llm import LLMError
+from pipeline.legacy import SeedAuthorGrowth
 from pipeline.relevance import RelevanceFilter
 from pipeline.report import RunReport
-from pipeline.state import EntityState, State, load_state, save_state
+from pipeline.state import EntityState, FrontierEntry, Selectivity, State, load_state, save_state
 from sources import Paper, Source, SourceError
 from store import Item, VectorStore
 
 log = logging.getLogger(__name__)
 
-AUTHOR_WORKS_LIMIT = 50
-KEYWORD_LIMIT = 50
-EXPANSION_MIN_PAPERS = 3  # an author with this many accepted papers becomes a crawl target
-EXPANSION_AUTHORS_PER_RUN = 20
+TALK_SEARCH_LIMIT = 1  # the one work closest to a talk's title (often the talk's own paper or a close one)
+MAX_DEPTH = 2  # references are followed at most this many steps from a root
+REFERENCES_PER_PAPER = 50  # referenced works taken from one paper
+JOURNAL_MIN_PAPERS = 3  # accepted papers a journal needs before its new issues are followed
+JOURNALS_PER_RUN = 10
+JOURNAL_WORKS_PER_RUN = 50  # newest works taken from one journal in one run
+JOURNAL_FIRST_LOOKBACK_DAYS = 365  # how far back the first look at a journal goes
 MIN_AUTHOR_PAPERS = 2  # authors seen less often get no profile (seed authors always do)
 MIN_JOURNAL_PAPERS = 3
 PROGRESS_EVERY = 25
@@ -57,6 +62,8 @@ class Pipeline:
         store: VectorStore,
         enricher: Enricher,
         state_path: Path,
+        reference_texts: list[str],
+        talks: list[Talk],
     ) -> None:
         self._settings = settings
         self._seed = seed
@@ -65,23 +72,31 @@ class Pipeline:
         self._store = store
         self._enricher = enricher
         self._state_path = state_path
+        self._reference_texts = reference_texts  # what "belongs to the field" is measured against
+        self._talks = talks  # the conference the collection starts from
 
     def run(self, limit: int | None = None) -> RunReport:
         threshold = self._settings.relevance_threshold
         floor = self._settings.relevance_floor
-        field_vector = self._embedder.embed_documents([self._seed.field.description])[0]
+        reference_vectors = self._embedder.embed_documents(self._reference_texts)
         room = self._settings.max_papers - self._store.count("paper")
         state = load_state(self._state_path)
         ctx = _Run(
             state=state,
             report=RunReport(threshold=threshold, floor=floor),
-            relevance=RelevanceFilter(field_vector, threshold, floor),
+            relevance=RelevanceFilter(reference_vectors, threshold, floor),
             budget=max(0, min(room, limit) if limit else room),
             since=state.last_run,
         )
         try:
-            self._collect_seed(ctx)
-            self._expand(ctx)
+            if self._starts_from_conference():
+                self._collect_conference(ctx)
+                self._follow_journals(ctx)
+                self._expand_references(ctx)
+            else:
+                old_way = SeedAuthorGrowth(self._source, self._seed, self._ingest, self._guarded)
+                old_way.collect(ctx)
+                old_way.expand(ctx)
             self._build_entities(ctx)
         finally:
             if ctx.budget > 0:  # only a complete run may move the "since" date forward
@@ -92,54 +107,92 @@ class Pipeline:
 
     # ---- collecting candidates -------------------------------------------------
 
-    def _collect_seed(self, ctx: _Run) -> None:
-        for seed_paper in self._seed.papers:
+    def _starts_from_conference(self) -> bool:
+        return self._settings.seed_source == "conference" and bool(self._talks)
+
+    def _collect_conference(self, ctx: _Run) -> None:
+        """Roots: for each conference talk, the published work closest to its title (talks have no references).
+
+        Each talk is searched once. Searching it again in later runs only brings newer papers with a similar
+        title, not the talk's own work; what is new comes through the journals instead.
+        """
+        for talk in self._talks:
             if ctx.budget <= 0:
                 return
-            paper = self._guarded(ctx, lambda: self._source.find_paper_by_title(seed_paper.title))
-            if paper:
-                self._ingest(ctx, [paper], exempt=True)
-        for author in self._seed.authors:
-            if ctx.budget <= 0:
-                return
-            author_id = author.openalex_id
-            if author_id is None:
-                match = self._guarded(ctx, lambda: self._source.find_author(author.name))
-                author_id = match.source_id if match else None
-            if author_id is None:
-                log.warning("Seed author %s was not found", author.name)
+            if talk.id in ctx.state.talks_searched:
                 continue
-            ctx.seed_author_ids.add(author_id)
-            self._fetch_author(ctx, author_id)
-        for keyword in self._seed.keywords:
-            if ctx.budget <= 0:
-                return
-            papers = self._guarded(ctx, lambda: self._source.search_works(keyword, ctx.since, KEYWORD_LIMIT))
+            papers = self._guarded(ctx, lambda: self._source.search_works(talk.title, None, TALK_SEARCH_LIMIT))
+            if papers is None:
+                continue  # source error: try this talk again next run
             if papers:
-                log.info("Keyword '%s': %d candidates", keyword, len(papers))
-                self._ingest(ctx, papers)
+                self._ingest(ctx, papers, depth=0, source="talk")
+            if ctx.budget > 0:  # its candidate was fully handled
+                ctx.state.talks_searched.append(talk.id)
 
-    def _expand(self, ctx: _Run) -> None:
-        """Crawl authors who showed up in several accepted papers: this is the autonomous growth."""
-        fetched = set(ctx.state.fetched_authors)
-        targets = sorted(
-            (a for a, e in ctx.state.authors.items() if len(e.paper_ids) >= EXPANSION_MIN_PAPERS and a not in fetched),
-            key=lambda a: -len(ctx.state.authors[a].paper_ids),
-        )[:EXPANSION_AUTHORS_PER_RUN]
-        for author_id in targets:
+    def _follow_journals(self, ctx: _Run) -> None:
+        """Growth forward in time: the new issues of the journals the field is published in.
+
+        References only lead to older work; this is what brings in what appears after the conference.
+        The works a journal published since its last check become new roots (depth 0), so their own
+        references are followed too, and each of them passes the same relevance check.
+        """
+        for journal_id in self._journals_to_follow(ctx):
             if ctx.budget <= 0:
                 return
-            log.info("Expanding to author %s (%s)", ctx.state.authors[author_id].name, author_id)
-            self._fetch_author(ctx, author_id)
+            first_look = (date.today() - timedelta(days=JOURNAL_FIRST_LOOKBACK_DAYS)).isoformat()
+            since = ctx.state.journal_checked.get(journal_id, first_look)
+            papers = self._guarded(ctx, lambda: self._source.works_in_journal(journal_id, since, JOURNAL_WORKS_PER_RUN))
+            if papers is None:
+                continue
+            log.info("New issues of %s since %s: %d candidates", ctx.state.journals[journal_id].name, since, len(papers))
+            self._ingest(ctx, papers, depth=0, source="journal")
+            if ctx.budget > 0:  # all of them were looked at; otherwise the next run starts again from the same date
+                ctx.state.journal_checked[journal_id] = _today()
 
-    def _fetch_author(self, ctx: _Run, author_id: str) -> None:
-        papers = self._guarded(ctx, lambda: self._source.works_by_author(author_id, ctx.since, AUTHOR_WORKS_LIMIT))
-        if papers is None:
-            return
-        log.info("Author %s: %d candidates", author_id, len(papers))
-        self._ingest(ctx, papers)
-        if author_id not in ctx.state.fetched_authors:
-            ctx.state.fetched_authors.append(author_id)
+    def _journals_to_follow(self, ctx: _Run) -> list[str]:
+        """Venues that are real journals (not preprint servers or repositories), with at least JOURNAL_MIN_PAPERS
+        accepted papers whose mean relevance is at least halfway between the two thresholds. Largest first."""
+        min_mean = (ctx.relevance.reject_below + ctx.relevance.accept_at) / 2
+        chosen = []
+        for journal_id, entity in sorted(ctx.state.journals.items(), key=lambda j: -len(j[1].paper_ids)):
+            if len(entity.paper_ids) < JOURNAL_MIN_PAPERS:
+                continue
+            if not entity.kind:  # recorded before the kind was kept
+                kind = self._guarded(ctx, lambda: self._source.journal_kind(journal_id))
+                if kind is None:
+                    continue
+                entity.kind = kind
+            if entity.kind != "journal":
+                continue
+            items = [self._store.get(p) for p in entity.paper_ids]
+            scores = [float(i.metadata.get("relevance", 0)) for i in items if i is not None]
+            if scores and sum(scores) / len(scores) >= min_mean:
+                chosen.append(journal_id)
+            if len(chosen) == JOURNALS_PER_RUN:
+                break
+        return chosen
+
+    def _expand_references(self, ctx: _Run) -> None:
+        """The autonomous growth: follow the references of accepted papers, nearest to the roots first.
+
+        Only backwards (what a paper cites), at most MAX_DEPTH steps from a root, and every referenced
+        work passes the same relevance check before it enters.
+        """
+        frontier = ctx.state.frontier
+        while frontier and ctx.budget > 0:
+            paper_id = min(frontier, key=lambda p: frontier[p].depth)
+            entry = frontier.pop(paper_id)
+            wanted = [r for r in entry.references if f"paper:{r}" not in ctx.seen][:REFERENCES_PER_PAPER]
+            known = self._store.existing_ids([f"paper:{r}" for r in wanted])
+            wanted = [r for r in wanted if f"paper:{r}" not in known]
+            if not wanted:
+                continue
+            papers = self._guarded(ctx, lambda: self._source.works_by_ids(wanted))
+            if papers is None:
+                frontier[paper_id] = entry  # try this paper again next run
+                return
+            log.info("References of %s (depth %d): %d candidates", paper_id, entry.depth, len(papers))
+            self._ingest(ctx, papers, depth=entry.depth + 1, source="reference")
 
     def _guarded(self, ctx: _Run, call):
         try:
@@ -151,14 +204,31 @@ class Pipeline:
 
     # ---- filter and store ---------------------------------------------------------
 
-    def _ingest(self, ctx: _Run, papers: list[Paper], exempt: bool = False) -> None:
+    def _count(self, ctx: _Run, source: str, field: str, n: int = 1) -> None:
+        """Selectivity bookkeeping: for this run (report) and summed over all runs (state)."""
+        for counts in (ctx.report.by_source, ctx.state.selectivity):
+            entry = counts.setdefault(source, Selectivity())
+            setattr(entry, field, getattr(entry, field) + n)
+
+    def _ingest(self, ctx: _Run, papers: list[Paper], exempt: bool = False, depth: int | None = None,
+                source: str = "seed") -> None:
+        """Filter and store candidates. `depth` (steps from a conference root) is given when growing by references;
+        `source` says where the candidates came from, for the selectivity counts."""
         report = ctx.report
         unique = [p for p in papers if paper_item_id(p) not in ctx.seen]
         ctx.seen.update(paper_item_id(p) for p in unique)
         report.fetched += len(unique)
+        self._count(ctx, source, "fetched", len(unique))
         known = self._store.existing_ids([paper_item_id(p) for p in unique])
         fresh = [p for p in unique if paper_item_id(p) not in known]
         report.duplicates += len(unique) - len(fresh)
+        self._count(ctx, source, "known", len(unique) - len(fresh))
+        if not exempt:
+            # entry condition: a paper must have an abstract, so it can be judged and searched by its content
+            with_abstract = [p for p in fresh if p.abstract.strip()]
+            report.no_abstract += len(fresh) - len(with_abstract)
+            self._count(ctx, source, "no_abstract", len(fresh) - len(with_abstract))
+            fresh = with_abstract
         if not fresh:
             return
         vectors = self._embedder.embed_documents([_paper_text(p) for p in fresh])
@@ -175,8 +245,10 @@ class Pipeline:
                     report.enrich_failures += 1
                     continue
                 report.llm_judged += 1
+                self._count(ctx, source, "judged")
             if decision == "reject":
                 report.rejected_scores.append((paper.title, score))
+                self._count(ctx, source, "rejected")
                 continue
             try:
                 concepts = self._enricher.concepts_for(paper)
@@ -185,7 +257,10 @@ class Pipeline:
                 report.enrich_failures += 1
                 continue
             self._store_paper(ctx, paper, vector, score, exempt, concepts)
+            if depth is not None and depth < MAX_DEPTH and paper.references:
+                ctx.state.frontier[paper_item_id(paper)] = FrontierEntry(depth=depth, references=paper.references)
             report.accepted += 1
+            self._count(ctx, source, "accepted")
             report.seed_accepted += int(exempt)
             report.accepted_scores.append((paper.title, score))
             ctx.budget -= 1
@@ -214,7 +289,9 @@ class Pipeline:
         for ref in paper.authors:
             ctx.state.authors.setdefault(ref.source_id, EntityState(name=ref.name)).paper_ids.append(pid)
         if paper.journal:
-            ctx.state.journals.setdefault(paper.journal.source_id, EntityState(name=paper.journal.name)).paper_ids.append(pid)
+            venue = ctx.state.journals.setdefault(paper.journal.source_id, EntityState(name=paper.journal.name))
+            venue.paper_ids.append(pid)
+            venue.kind = venue.kind or paper.journal.kind
 
     # ---- authors and journals -----------------------------------------------------
 

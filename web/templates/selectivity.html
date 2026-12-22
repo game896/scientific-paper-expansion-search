@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Selectivity{% endblock %}
+{% block content %}
+  <h2>Selectivity of the collection</h2>
+  <p class="muted">For each source of candidates, summed over all runs: how many new candidates it brought and how many of
+    them entered the database. Candidates already in the database are not counted as new.</p>
+  {% if rows %}
+    <table>
+      <tr><th>Source</th><th>Fetched</th><th>Already in</th><th>New</th><th>No abstract</th><th>Judged by LLM</th>
+          <th>Rejected</th><th>Accepted</th><th>Selectivity</th></tr>
+      {% for r in rows %}
+        <tr><td>{{ r.source }}</td><td>{{ r.fetched }}</td><td>{{ r.known }}</td><td>{{ r.new }}</td><td>{{ r.no_abstract }}</td>
+            <td>{{ r.judged }}</td><td>{{ r.rejected }}</td><td>{{ r.accepted }}</td><td>{{ "%.0f"|format(100 * r.rate) }}%</td></tr>
+      {% endfor %}
+    </table>
+    <p class="muted">talk: works found by the titles of the conference talks · reference: works cited by accepted papers
+      · journal: new issues of journals with several accepted papers.
+      Last complete run: {{ last_run or "none yet" }}.</p>
+  {% else %}
+    <p class="muted">No counts yet: they are kept from the next collection run on.</p>
+  {% endif %}
+{% endblock %}

@@ -6,5 +6,5 @@ from sources.openalex import OpenAlexSource
 
 def create_source(settings: Settings) -> Source:
     if settings.source_provider == "openalex":
-        return OpenAlexSource(email=settings.openalex_email)
+        return OpenAlexSource(email=settings.openalex_email, api_key=settings.openalex_api_key)
     return FakeSource()

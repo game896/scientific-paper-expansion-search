@@ -1,42 +1,102 @@
 {% extends "base.html" %}
-{% block title %}Map of authors{% endblock %}
+{% block title %}Map{% endblock %}
 {% block content %}
-  <h2>Map of authors</h2>
-  <p class="muted">Authors with similar research are close together, and each is linked to its closest authors by meaning.
-    The size of a point is the number of the author's papers in the database. Click a point to open the author.</p>
-  <p id="status" class="muted">Computing the map. The first time this can take up to a minute...</p>
+  <h2>Map</h2>
+  <style>.choice input { width: auto; margin: 0 4px 0 0; } .choice label { margin-right: 18px; }</style>
+  <p class="choice">
+    <label><input type="radio" name="kind" value="authors" checked>Authors</label>
+    <label><input type="radio" name="kind" value="papers">Papers</label>
+  </p>
+  <p id="about" class="muted"></p>
+  <p><label id="slider-label" for="slider"></label><br>
+     <input type="range" id="slider" style="width:320px"> <span id="shown" class="muted"></span></p>
+  <p id="status" class="muted"></p>
   <div id="plot" style="width:100%;height:640px"></div>
   <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
   <script>
-    const status = document.getElementById("status");
-    fetch("/map/data")
-      .then(r => r.json())
-      .then(data => {
-        if (!data.nodes) { status.textContent = data.message; return; }
-        if (typeof Plotly === "undefined") { status.textContent = "The plotting library could not be loaded (no access to cdn.jsdelivr.net?)."; return; }
-        const nodes = data.nodes;
-        status.textContent = nodes.length + " authors, " + data.links.length + " links";
-        const lx = [], ly = [];
-        for (const [a, b] of data.links) { lx.push(nodes[a].x, nodes[b].x, null); ly.push(nodes[a].y, nodes[b].y, null); }
-        const links = { type: "scatter", mode: "lines", x: lx, y: ly, hoverinfo: "skip",
-                        line: { color: "rgba(140,140,140,0.35)", width: 1 } };
-        const points = {
-          type: "scatter", mode: "markers+text",
-          x: nodes.map(n => n.x), y: nodes.map(n => n.y),
-          text: nodes.map(n => n.label), textposition: "top center", textfont: { size: 11 },
-          customdata: nodes.map(n => n.href),
-          hovertext: nodes.map(n => n.name + " (" + n.papers + " papers)"), hoverinfo: "text",
-          marker: { size: nodes.map(n => 8 + 5 * Math.sqrt(n.papers)), color: "#2b59c3", opacity: 0.8,
-                    line: { color: "#fff", width: 1 } },
-        };
-        const fg = getComputedStyle(document.body).color;
-        const layout = { showlegend: false, hovermode: "closest", margin: { l: 10, r: 10, t: 10, b: 10 },
-                         paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)", font: { color: fg },
-                         xaxis: { visible: false }, yaxis: { visible: false } };
-        const plot = document.getElementById("plot");
-        Plotly.newPlot(plot, [links, points], layout, { displaylogo: false, responsive: true });
+    // what each map shows and what its slider filters by
+    const KINDS = {
+      authors: {
+        about: "Authors with similar research are close together, and each is linked to its closest authors by meaning. "
+             + "The size of a point is the number of the author's papers in the database. Click a point to open the author.",
+        slider: "Show authors with at least this many papers",
+        format: v => v + (v === 1 ? " paper" : " papers"),
+        size: n => 8 + 5 * Math.sqrt(n.value),
+        hover: n => n.name + " (" + n.value + " papers)",
+        step: 1,
+      },
+      papers: {
+        about: "Papers with similar content are close together, and each is linked to its closest papers by meaning. "
+             + "Darker points are more relevant to the conference talks. Click a point to open the paper on OpenAlex.",
+        slider: "Show papers with relevance at least",
+        format: v => v.toFixed(2),
+        size: n => 9,
+        hover: n => n.name + " (relevance " + n.value.toFixed(3) + ")",
+        step: 0.005,
+      },
+    };
+    const status = document.getElementById("status"), slider = document.getElementById("slider");
+    const plot = document.getElementById("plot");
+    let kind = "authors", data = null;
+
+    function draw() {
+      const k = KINDS[kind], min = parseFloat(slider.value);
+      const visible = data.nodes.map(n => n.value >= min);
+      const shown = data.nodes.filter((n, i) => visible[i]);
+      document.getElementById("shown").textContent = k.format(min) + ": " + shown.length + " of " + data.nodes.length + " shown";
+      const lx = [], ly = [];
+      for (const [a, b] of data.links) {
+        if (!visible[a] || !visible[b]) continue;  // a link stays only when both of its ends are shown
+        lx.push(data.nodes[a].x, data.nodes[b].x, null); ly.push(data.nodes[a].y, data.nodes[b].y, null);
+      }
+      const values = data.nodes.map(n => n.value);
+      const links = { type: "scatter", mode: "lines", x: lx, y: ly, hoverinfo: "skip",
+                      line: { color: "rgba(140,140,140,0.35)", width: 1 } };
+      const points = {
+        type: "scatter", mode: "markers+text",
+        x: shown.map(n => n.x), y: shown.map(n => n.y),
+        text: shown.map(n => n.label), textposition: "top center", textfont: { size: 11 },
+        customdata: shown.map(n => n.href), hovertext: shown.map(k.hover), hoverinfo: "text",
+        marker: { size: shown.map(k.size), opacity: 0.85, line: { color: "#fff", width: 1 },
+                  color: kind === "papers" ? shown.map(n => n.value) : "#2b59c3",
+                  colorscale: "Blues", cmin: Math.min(...values), cmax: Math.max(...values) },
+      };
+      const layout = { showlegend: false, hovermode: "closest", margin: { l: 10, r: 10, t: 10, b: 10 },
+                       paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
+                       font: { color: getComputedStyle(document.body).color },
+                       xaxis: { visible: false }, yaxis: { visible: false } };
+      // keep the zoom when only the slider moves
+      if (plot.layout && plot.dataset.kind === kind) { layout.xaxis.range = plot.layout.xaxis.range; layout.yaxis.range = plot.layout.yaxis.range; }
+      Plotly.react(plot, [links, points], layout, { displaylogo: false, responsive: true });
+      plot.dataset.kind = kind;
+      if (!plot.dataset.clicks) {  // the click handler exists only once the plot is drawn; attach it once
         plot.on("plotly_click", e => { const href = e.points[0].customdata; if (href) window.location.href = href; });
-      })
-      .catch(() => { status.textContent = "The map could not be loaded."; });
+        plot.dataset.clicks = "1";
+      }
+    }
+
+    function load() {
+      const k = KINDS[kind];
+      document.getElementById("about").textContent = k.about;
+      document.getElementById("slider-label").textContent = k.slider;
+      status.textContent = "Computing the map. The first time this can take up to a minute...";
+      fetch("/map/data?kind=" + kind)
+        .then(r => r.json())
+        .then(d => {
+          if (!d.nodes) { status.textContent = d.message; if (typeof Plotly !== "undefined") Plotly.purge(plot); return; }
+          if (typeof Plotly === "undefined") { status.textContent = "The plotting library could not be loaded (no access to cdn.jsdelivr.net?)."; return; }
+          data = d;
+          const values = d.nodes.map(n => n.value);
+          slider.min = Math.min(...values); slider.max = Math.max(...values); slider.step = k.step;
+          slider.value = slider.min;
+          status.textContent = d.nodes.length + " " + kind + ", " + d.links.length + " links";
+          draw();
+        })
+        .catch(() => { status.textContent = "The map could not be loaded."; });
+    }
+
+    slider.addEventListener("input", () => { if (data) draw(); });
+    document.querySelectorAll("input[name=kind]").forEach(r => r.addEventListener("change", () => { kind = r.value; data = null; load(); }));
+    load();
   </script>
 {% endblock %}
