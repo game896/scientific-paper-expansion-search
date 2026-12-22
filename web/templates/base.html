@@ -25,7 +25,7 @@
 </head>
 <body>
   <h1><a href="/">{{ field }}: search</a></h1>
-  <div class="muted">{% for label, n in counts.items() %}{{ n }} {{ label|lower }}{% if not loop.last %}, {% endif %}{% endfor %} · <a href="/map">Map</a> · <a href="/selectivity">Selectivity</a></div>
+  <div class="muted">{% for label, n in counts.items() %}{{ n }} {{ label|lower }}{% if not loop.last %}, {% endif %}{% endfor %} · <a href="/map">Map</a> · <a href="/selectivity">Selectivity</a>{% if has_trial %} · <a href="/trial">Trial</a>{% endif %}</div>
 
   <form action="/search" method="get">
     <input type="search" name="q" value="{{ q }}" placeholder="Search by meaning, e.g. evidence accumulation models">

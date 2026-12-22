@@ -12,14 +12,12 @@ class Source(Protocol):
         """The best profile for a name; an affiliation, when known, helps pick between people with the same name."""
         ...
 
-    def get_author(self, author_id: str) -> AuthorMatch | None: ...
-
     def works_by_author(self, author_id: str, since: str | None = None, limit: int = 50) -> list[Paper]: ...
 
     def search_works(self, query: str, since: str | None = None, limit: int = 50) -> list[Paper]: ...
 
-    def works_in_journal(self, journal_id: str, since: str, limit: int = 50) -> list[Paper]:
-        """Works published in this journal from the date `since` on, newest first: its new issues."""
+    def works_in_journal(self, journal_id: str, since: str, limit: int = 50, until: str | None = None) -> list[Paper]:
+        """Works published in this journal from `since` on (up to `until`, when given), newest first: its new issues."""
         ...
 
     def journal_kind(self, journal_id: str) -> str:

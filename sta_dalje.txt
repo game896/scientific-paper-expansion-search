@@ -1,24 +1,22 @@
-1-upiti ka bazi da moze da se dobije: relevantne casopise, autore, radove
-1-neka se moze videti rangiranost
-1-za odredjenog autora pretraga njemu bliskih autora, publikacija
-1-deo upita je egzaktan (radovi nekog autora)
-1-unifikacija podataka kada iz baze izvucemo (savic, savić) ali se za ovo misli kad se dobije iz baze da se unificira, u bazi moze biti neunificirano
-1-mapa bliskih autora, radova sa razlicitim velicinama tacaka (koliko je koji autor bitan u celoj bazi)
+Šta dalje
 
-NOVO
+Prvi krug
+- Upiti nad bazom koji vraćaju relevantne radove, autore i časopise.
+- Da se vidi rangiranje rezultata.
+- Za izabranog autora: njemu bliski autori i radovi.
+- Deo upita je tačan, a ne po sličnosti (npr. svi radovi nekog autora).
+- Ujednačavanje podataka (npr. „Savić“ i „Savic“). Radi se pri čitanju iz baze, a u bazi podaci mogu ostati kakvi jesu.
+- Mapa bliskih autora i radova, gde je veličina tačke to koliko je autor bitan u celoj bazi.
 
-https://conferences.uibk.ac.at/event/117/ - ovo koristiti za seed
--kako poboljsati rast da se ne olabavi
--identifikovati casopise i konferencije i preko njih
+Drugi krug
+- Početak (seed) su izlaganja sa konferencije: https://conferences.uibk.ac.at/event/117/
+- Kako poboljšati rast da se ne olabavi.
+- Prepoznati časopise i konferencije i širiti se i preko njih.
+- Prvo se traži na sajtu časopisa ili konferencije (ne na OpenAlex-u), a zatim se širi preko referenci.
+- Uslov za ulazak u bazu je apstrakt.
 
--mesto na koji se inicijalno trazi je sajt casopisa ili konferencije (ne openalex), onda preko referenci da se siri 
--uslov za ulazak u bazu je apstrakt (casopoisa?)
-
-NOVO NOVO
-
--sirenje preko novih issue casopisa (novi koji su izasli a nisu u bazi itd)
--proba sirenja tako sto se krene sa casopisom iz 2020 na primer pa da vidimo da li ce stici do poslednjeg izdanja
--evidentiranje koliko je selektivan tj. broji se koliko se radova dobavlja
--skroller selektivnost na mapi autora kao da se bira koliko ce se njih pojavljivati (i radova? <- ovo je prvo rekao)
-
-
+Treći krug
+- Širenje preko novih izdanja časopisa (onih koja su izašla, a nisu u bazi).
+- Proba: krene se od časopisa iz 2020. i gleda se da li će stići do poslednjeg izdanja.
+- Beleženje selektivnosti: koliko radova se dobavi, a koliko uđe.
+- Klizač na mapi kojim se bira koliko autora (i radova) se prikazuje.

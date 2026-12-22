@@ -3,5 +3,4 @@
 data/
 __pycache__/
 *.pyc
-data-backup/
-data-v1/
+data-proba/

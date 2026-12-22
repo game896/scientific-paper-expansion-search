@@ -1,3 +1,4 @@
+import json
 import logging
 from pathlib import Path
 
@@ -78,7 +79,7 @@ def create_app(embedder: Embedder, store: VectorStore, field_name: str, state_pa
 
     def page(request: Request, template: str, status_code: int = 200, **context) -> HTMLResponse:
         counts = {label: store.count(kind) for kind, label in TYPES}
-        context = {"field": field_name, "counts": counts, "q": "", "name": "", **context}
+        context = {"field": field_name, "counts": counts, "q": "", "name": "", "has_trial": trial_path.exists(), **context}
         return templates.TemplateResponse(request, template, context, status_code=status_code)
 
     def read_state() -> State:
@@ -92,6 +93,17 @@ def create_app(embedder: Embedder, store: VectorStore, field_name: str, state_pa
     @app.get("/", response_class=HTMLResponse)
     def home(request: Request) -> HTMLResponse:
         return page(request, "search.html", groups=None, error=None)
+
+    trial_path = state_path.parent / "trial.json"  # written by python -m trial, next to the trial's state
+
+    @app.get("/trial", response_class=HTMLResponse)
+    def trial(request: Request) -> HTMLResponse:
+        """The trial, step by step: from one journal's start year forward, and whether its latest issue was reached."""
+        try:
+            data = json.loads(trial_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        return page(request, "trial.html", trial=data)
 
     @app.get("/selectivity", response_class=HTMLResponse)
     def selectivity(request: Request) -> HTMLResponse:

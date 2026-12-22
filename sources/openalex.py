@@ -13,7 +13,7 @@ log = logging.getLogger(__name__)
 BASE_URL = "https://api.openalex.org"
 MAX_PAGE_SIZE = 200
 RETRIES = 3
-WORK_FIELDS = "id,doi,title,publication_year,abstract_inverted_index,authorships,primary_location,topics,referenced_works"
+WORK_FIELDS = "id,doi,title,publication_year,publication_date,biblio,abstract_inverted_index,authorships,primary_location,topics,referenced_works"
 IDS_PER_REQUEST = 50  # works fetched by id in one request
 AUTHOR_CANDIDATES = 10  # profiles compared when looking an author up by name
 COMMON_AFFILIATION_WORDS = {"university", "universitat", "universite", "universita", "universiteit", "universidad",
@@ -49,6 +49,7 @@ def _paper(raw: dict) -> Paper | None:
         else None
     )
     doi = raw.get("doi")
+    biblio = raw.get("biblio") or {}
     return Paper(
         source_id=_short_id(raw.get("id")),
         title=title,
@@ -59,6 +60,9 @@ def _paper(raw: dict) -> Paper | None:
         journal=journal,
         topics=[t["display_name"] for t in raw.get("topics") or [] if t.get("display_name")],
         references=[_short_id(r) for r in raw.get("referenced_works") or []],
+        published=raw.get("publication_date") or "",
+        volume=str(biblio.get("volume") or ""),
+        issue=str(biblio.get("issue") or ""),
     )
 
 
@@ -113,9 +117,10 @@ class OpenAlexSource:
                 time.sleep(2**attempt)
         raise SourceError("OpenAlex request failed.")
 
-    def _works(self, filters: str, search: str | None, since: str | None, limit: int, sort: str | None = None) -> list[Paper]:
-        if since:
-            filters = f"{filters},from_publication_date:{since}" if filters else f"from_publication_date:{since}"
+    def _works(self, filters: str, search: str | None, since: str | None, limit: int, sort: str | None = None,
+               until: str | None = None) -> list[Paper]:
+        dates = [f"from_publication_date:{since}"] * bool(since) + [f"to_publication_date:{until}"] * bool(until)
+        filters = ",".join([filters] * bool(filters) + dates)
         params: dict = {"per-page": min(limit, MAX_PAGE_SIZE), "select": WORK_FIELDS}
         if filters:
             params["filter"] = filters
@@ -147,21 +152,15 @@ class OpenAlexSource:
 
         return _author_match(max(exact, key=rank), fallback_name=name)
 
-    def get_author(self, author_id: str) -> AuthorMatch | None:
-        try:
-            return _author_match(self._get(f"/authors/{author_id}", {}), fallback_name=author_id)
-        except SourceError:
-            return None
-
     def works_by_author(self, author_id: str, since: str | None = None, limit: int = 50) -> list[Paper]:
         return self._works(f"author.id:{author_id}", search=None, since=since, limit=limit, sort="cited_by_count:desc")
 
     def search_works(self, query: str, since: str | None = None, limit: int = 50) -> list[Paper]:
         return self._works("", search=query, since=since, limit=limit)
 
-    def works_in_journal(self, journal_id: str, since: str, limit: int = 50) -> list[Paper]:
+    def works_in_journal(self, journal_id: str, since: str, limit: int = 50, until: str | None = None) -> list[Paper]:
         return self._works(f"primary_location.source.id:{journal_id}", search=None, since=since, limit=limit,
-                           sort="publication_date:desc")
+                           sort="publication_date:desc", until=until)
 
     def journal_kind(self, journal_id: str) -> str:
         return self._get(f"/sources/{journal_id}", {}).get("type") or ""

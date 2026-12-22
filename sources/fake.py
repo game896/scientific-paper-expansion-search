@@ -1,3 +1,5 @@
+import zlib
+
 from sources.models import AuthorMatch, AuthorRef, JournalRef, Paper
 
 _AUTHOR = AuthorRef(source_id="A1", name="Fake Author")
@@ -27,9 +29,6 @@ class FakeSource:
     def find_author(self, name: str, affiliation: str = "") -> AuthorMatch | None:
         return AuthorMatch(source_id="A1", name=name, works_count=10, institution="Fake University")
 
-    def get_author(self, author_id: str) -> AuthorMatch | None:
-        return AuthorMatch(source_id=author_id, name="Fake Author", works_count=10, institution="Fake University")
-
     def works_by_author(self, author_id: str, since: str | None = None, limit: int = 50) -> list[Paper]:
         return [_paper(n, f"Fake paper {n} by {author_id}") for n in range(2, min(limit, 4) + 2)]
 
@@ -39,8 +38,12 @@ class FakeSource:
     def works_by_ids(self, ids: list[str]) -> list[Paper]:
         return [_paper(100 + i, f"Fake referenced paper {paper_id}") for i, paper_id in enumerate(ids)]
 
-    def works_in_journal(self, journal_id: str, since: str, limit: int = 50) -> list[Paper]:
-        return [_paper(200 + n, f"Fake new paper {n} in {journal_id} since {since}") for n in range(min(limit, 3))]
+    def works_in_journal(self, journal_id: str, since: str, limit: int = 50, until: str | None = None) -> list[Paper]:
+        # a few papers per period, dated inside it, all in volume 1 issue = the period's year
+        base = zlib.crc32(f"{journal_id}{since}".encode()) % 100000
+        day = until or since
+        return [_paper(1000 + base + n, f"Fake paper {n} in {journal_id}, {since} to {day}").model_copy(
+                    update={"published": day, "volume": "1", "issue": day[:4]}) for n in range(min(limit, 3))]
 
     def journal_kind(self, journal_id: str) -> str:
         return "journal"

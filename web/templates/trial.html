@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Trial{% endblock %}
+{% block content %}
+  <style>.nowrap { white-space: nowrap; }</style>
+  <h2>Trial: does following journals reach the latest issue?</h2>
+  {% if not trial %}
+    <p class="muted">The trial has not been run yet (proba.bat).</p>
+  {% else %}
+    {% set steps = trial.steps %}
+    {% set issue = trial.latest_issue %}
+    {% set entered = issue.papers|selectattr("status", "equalto", "in the database")|list if issue else [] %}
+    {% set missed = issue.papers|selectattr("status", "equalto", "not reached")|list if issue else [] %}
+    <p>The collection started from the papers <b>{{ trial.journal.name }}</b> published in {{ trial.start_year }}, and was then
+      replayed half a year at a time up to {{ trial.finished or "today" }}. In each step it took only the new issues of the
+      journals it follows (no conference talks, no references), and each paper had to pass the same check as in the main
+      database: an abstract, and closeness to the EMPG 2026 talks.</p>
+    {% if issue %}
+      <p style="font-size:1.1rem"><b>Result:</b> the collection reached the latest issue of {{ trial.journal.name }} ({{ issue.label }}):
+        <b>{{ issue.papers|length - missed|length }} of its {{ issue.papers|length }} papers</b> were fetched and checked, and
+        <b>{{ entered|length }}</b> of them entered the database; the others were judged not close enough to the conference
+        or have no abstract (see the table below).
+        {% if steps %}The newest paper in the database is from {{ steps[-1].newest_published or "-" }}.{% endif %}</p>
+    {% else %}
+      <p class="muted">The trial is still running: {{ steps|length }} steps done.</p>
+    {% endif %}
+
+    <h3>Step by step</h3>
+    <div id="chart" style="width:100%;height:340px"></div>
+    <table>
+      <tr><th>Up to</th><th>New candidates</th><th>No abstract</th><th>Rejected</th><th>Accepted</th>
+          <th>Papers in database</th><th>Newest paper from</th><th>Journals followed</th></tr>
+      {% set ns = namespace(before=[]) %}
+      {% for s in steps %}
+        {% set new = s.sources.values()|sum(attribute="fetched") - s.sources.values()|sum(attribute="known") %}
+        {% set names = s.followed|map(attribute="name")|list %}
+        <tr><td class="nowrap">{{ s.date }}</td><td>{{ new }}</td><td>{{ s.sources.values()|sum(attribute="no_abstract") }}</td>
+            <td>{{ s.rejected|length }}</td><td>{{ s.accepted|length }}</td><td>{{ s.papers_total }}</td>
+            <td class="nowrap">{{ s.newest_published or "-" }}</td>
+            <td style="text-align:left">{% for n in names %}{% if n in ns.before %}{{ n }}{% else %}<b>{{ n }}</b> (new){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>
+        {% set ns.before = names %}
+      {% endfor %}
+    </table>
+    <p class="muted">The first step takes {{ trial.journal.name }}'s {{ trial.start_year }} papers; every later step takes what
+      the followed journals published since the previous step. A journal is followed once it has three accepted papers.</p>
+
+    {% if issue %}
+      <h3>Latest issue of {{ trial.journal.name }} ({{ issue.label }})</h3>
+      <table>
+        <tr><th>Paper</th><th>Published</th><th>Status</th><th>Score</th><th>Step</th></tr>
+        {% for p in issue.papers %}
+          <tr><td style="text-align:left"><a href="{{ p.href }}">{{ p.title }}</a></td><td class="nowrap">{{ p.published }}</td>
+              <td style="text-align:left">{{ p.status }}</td><td>{{ "%.3f"|format(p.score) if p.score is not none else "" }}</td>
+              <td class="nowrap">{{ p.step }}</td></tr>
+        {% endfor %}
+      </table>
+      <p class="muted">Score: mean similarity to the 3 closest conference abstracts (accepted from {{ "%.2f"|format(0.86) }},
+        rejected below {{ "%.2f"|format(0.80) }}, the LLM decides in between).</p>
+    {% endif %}
+
+    <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+    <script>
+      const steps = {{ steps|tojson }};
+      if (typeof Plotly !== "undefined" && steps.length) {
+        const x = steps.map(s => s.date);
+        const count = (s, src) => (s.sources[src] || {}).accepted || 0;
+        const fg = getComputedStyle(document.body).color;
+        Plotly.newPlot("chart", [
+          { type: "bar", name: "accepted from the start year", x, y: steps.map(s => count(s, "start")), marker: { color: "#9db4e8" } },
+          { type: "bar", name: "accepted from new issues", x, y: steps.map(s => count(s, "journal")), marker: { color: "#2b59c3" } },
+          { type: "scatter", mode: "lines+markers", name: "papers in the database", x, y: steps.map(s => s.papers_total),
+            yaxis: "y2", line: { color: "#e07b39" } },
+        ], { barmode: "stack", margin: { l: 40, r: 40, t: 10, b: 40 }, legend: { orientation: "h", y: -0.2 },
+             paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)", font: { color: fg },
+             xaxis: { type: "category" }, yaxis: { title: "accepted in the step" },
+             yaxis2: { title: "in the database", overlaying: "y", side: "right", showgrid: false } },
+          { displaylogo: false, responsive: true });
+      }
+    </script>
+  {% endif %}
+{% endblock %}

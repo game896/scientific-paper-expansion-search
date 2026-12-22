@@ -1,3 +1,5 @@
+import hashlib
+import json
 import logging
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -24,6 +26,7 @@ JOURNAL_MIN_PAPERS = 3  # accepted papers a journal needs before its new issues 
 JOURNALS_PER_RUN = 10
 JOURNAL_WORKS_PER_RUN = 50  # newest works taken from one journal in one run
 JOURNAL_FIRST_LOOKBACK_DAYS = 365  # how far back the first look at a journal goes
+START_PAPERS = 100  # trial: papers taken from the start journal's start year
 MIN_AUTHOR_PAPERS = 2  # authors seen less often get no profile (seed authors always do)
 MIN_JOURNAL_PAPERS = 3
 PROGRESS_EVERY = 25
@@ -48,6 +51,7 @@ class _Run:
     relevance: RelevanceFilter
     budget: int
     since: str | None
+    today: date = field(default_factory=date.today)  # a past date in the trial
     seed_author_ids: set[str] = field(default_factory=set)
     seen: set[str] = field(default_factory=set)
 
@@ -75,10 +79,11 @@ class Pipeline:
         self._reference_texts = reference_texts  # what "belongs to the field" is measured against
         self._talks = talks  # the conference the collection starts from
 
-    def run(self, limit: int | None = None) -> RunReport:
+    def run(self, limit: int | None = None, today: date | None = None) -> RunReport:
+        """One collection run. `today` replaces the real date, so the trial can replay past years."""
         threshold = self._settings.relevance_threshold
         floor = self._settings.relevance_floor
-        reference_vectors = self._embedder.embed_documents(self._reference_texts)
+        reference_vectors = self._reference_vectors()
         room = self._settings.max_papers - self._store.count("paper")
         state = load_state(self._state_path)
         ctx = _Run(
@@ -87,9 +92,13 @@ class Pipeline:
             relevance=RelevanceFilter(reference_vectors, threshold, floor),
             budget=max(0, min(room, limit) if limit else room),
             since=state.last_run,
+            today=today or date.today(),
         )
         try:
-            if self._starts_from_conference():
+            if self._settings.seed_source == "journal":  # the trial: one journal's year, then new issues only
+                self._collect_start_journal(ctx)
+                self._follow_journals(ctx)
+            elif self._starts_from_conference():
                 self._collect_conference(ctx)
                 self._follow_journals(ctx)
                 self._expand_references(ctx)
@@ -100,10 +109,26 @@ class Pipeline:
             self._build_entities(ctx)
         finally:
             if ctx.budget > 0:  # only a complete run may move the "since" date forward
-                state.last_run = date.today().isoformat()
+                state.last_run = ctx.today.isoformat()
             save_state(self._state_path, state)
         ctx.report.budget_exhausted = ctx.budget <= 0
         return ctx.report
+
+    def _reference_vectors(self) -> list[list[float]]:
+        """Vectors of the conference abstracts, embedded once and kept in a file next to the state:
+        the abstracts do not change, and embedding them again in every run used up the daily Gemini quota."""
+        path = self._state_path.parent / "reference_vectors.json"
+        key = hashlib.sha256("\n\n".join([self._embedder.model_name, *self._reference_texts]).encode()).hexdigest()
+        try:
+            cached = json.loads(path.read_text(encoding="utf-8"))
+            if cached.get("key") == key:
+                return cached["vectors"]
+        except (OSError, ValueError):
+            pass
+        vectors = self._embedder.embed_documents(self._reference_texts)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"key": key, "vectors": vectors}), encoding="utf-8")
+        return vectors
 
     # ---- collecting candidates -------------------------------------------------
 
@@ -129,6 +154,20 @@ class Pipeline:
             if ctx.budget > 0:  # its candidate was fully handled
                 ctx.state.talks_searched.append(talk.id)
 
+    def _collect_start_journal(self, ctx: _Run) -> None:
+        """Trial start: the papers the start journal published in the start year (once). From then on the
+        journal is followed like any other, from the end of that year."""
+        journal_id, year = self._settings.start_journal_id, self._settings.start_year
+        if not journal_id or journal_id in ctx.state.journal_checked:
+            return
+        papers = self._guarded(ctx, lambda: self._source.works_in_journal(journal_id, f"{year}-01-01", START_PAPERS, f"{year}-12-31"))
+        if papers is None:
+            return
+        log.info("Start: %d papers of %s from %d", len(papers), journal_id, year)
+        self._ingest(ctx, papers, source="start")
+        if ctx.budget > 0:
+            ctx.state.journal_checked[journal_id] = f"{year}-12-31"
+
     def _follow_journals(self, ctx: _Run) -> None:
         """Growth forward in time: the new issues of the journals the field is published in.
 
@@ -139,23 +178,28 @@ class Pipeline:
         for journal_id in self._journals_to_follow(ctx):
             if ctx.budget <= 0:
                 return
-            first_look = (date.today() - timedelta(days=JOURNAL_FIRST_LOOKBACK_DAYS)).isoformat()
+            first_look = (ctx.today - timedelta(days=JOURNAL_FIRST_LOOKBACK_DAYS)).isoformat()
             since = ctx.state.journal_checked.get(journal_id, first_look)
-            papers = self._guarded(ctx, lambda: self._source.works_in_journal(journal_id, since, JOURNAL_WORKS_PER_RUN))
+            if since >= ctx.today.isoformat():
+                continue
+            papers = self._guarded(ctx, lambda: self._source.works_in_journal(
+                journal_id, since, JOURNAL_WORKS_PER_RUN, ctx.today.isoformat()))
             if papers is None:
                 continue
-            log.info("New issues of %s since %s: %d candidates", ctx.state.journals[journal_id].name, since, len(papers))
+            name = ctx.state.journals[journal_id].name if journal_id in ctx.state.journals else journal_id
+            log.info("New issues of %s, %s to %s: %d candidates", name, since, ctx.today, len(papers))
             self._ingest(ctx, papers, depth=0, source="journal")
             if ctx.budget > 0:  # all of them were looked at; otherwise the next run starts again from the same date
-                ctx.state.journal_checked[journal_id] = _today()
+                ctx.state.journal_checked[journal_id] = ctx.today.isoformat()
 
     def _journals_to_follow(self, ctx: _Run) -> list[str]:
         """Venues that are real journals (not preprint servers or repositories), with at least JOURNAL_MIN_PAPERS
         accepted papers whose mean relevance is at least halfway between the two thresholds. Largest first."""
         min_mean = (ctx.relevance.reject_below + ctx.relevance.accept_at) / 2
-        chosen = []
+        start = self._settings.start_journal_id if self._settings.seed_source == "journal" else ""
+        chosen = [start] if start in ctx.state.journal_checked else []
         for journal_id, entity in sorted(ctx.state.journals.items(), key=lambda j: -len(j[1].paper_ids)):
-            if len(entity.paper_ids) < JOURNAL_MIN_PAPERS:
+            if journal_id == start or len(entity.paper_ids) < JOURNAL_MIN_PAPERS:
                 continue
             if not entity.kind:  # recorded before the kind was kept
                 kind = self._guarded(ctx, lambda: self._source.journal_kind(journal_id))
@@ -365,4 +409,6 @@ def _paper_metadata(paper: Paper, score: float, seed: bool, concepts) -> dict:
         meta["doi"] = paper.doi
     if paper.journal:
         meta["journal"] = paper.journal.name
+    if paper.published:
+        meta["published"] = paper.published
     return meta

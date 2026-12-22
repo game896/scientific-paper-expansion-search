@@ -34,7 +34,10 @@ class Settings(BaseSettings):
     conference_export_url: str = "https://conferences.uibk.ac.at/export/event/117.json?detail=contributions"
     conference_path: Path = Path("data/conference.json")
     # where collection starts: the conference talks (then growth by references), or seed.yaml (growth by authors)
-    seed_source: Literal["conference", "yaml"] = "conference"
+    seed_source: Literal["conference", "yaml", "journal"] = "conference"
+    # used only when seed_source is "journal" (the trial): start from this journal's papers of this year
+    start_journal_id: str = ""
+    start_year: int = 2020
 
     max_papers: int = Field(default=3000, gt=0)
     # mean similarity to the 3 closest conference abstracts; calibrated on accepted papers vs. keyword-search noise

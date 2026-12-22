@@ -25,6 +25,9 @@ class Paper(BaseModel):
     journal: JournalRef | None = None
     topics: list[str] = []
     references: list[str] = []  # ids of the works this paper cites
+    published: str = ""  # publication date, YYYY-MM-DD
+    volume: str = ""
+    issue: str = ""
 
 
 class AuthorMatch(BaseModel):

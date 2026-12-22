@@ -21,4 +21,6 @@
 - Reference vode samo ka starijim radovima, pa sam dodao praćenje novih izdanja časopisa koji već imaju bar tri prihvaćena rada.
 - Izlaganja pretražujem samo jednom, jer su ponovne pretrage donosile nevezane novije radove.
 - Na mapu sam dodao radove i klizač: za autore po broju radova, za radove po oceni relevantnosti.
+- Za probu sam hteo Journal of Mathematical Psychology, ali u OpenAlex-u ima apstrakt za samo 8 od 81 rada iz 2020, pa sam uzeo Psychological Review.
+- Napravio sam probu u posebnoj bazi: kreće od radova Psychological Review iz 2020, ide po pola godine do danas samo preko novih izdanja časopisa, i proverava da li je stigla do poslednjeg broja. Tok i rezultat se vide na stranici Trial.
 
