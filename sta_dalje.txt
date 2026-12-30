@@ -20,3 +20,10 @@ Treći krug
 - Proba: krene se od časopisa iz 2020. i gleda se da li će stići do poslednjeg izdanja.
 - Beleženje selektivnosti: koliko radova se dobavi, a koliko uđe.
 - Klizač na mapi kojim se bira koliko autora (i radova) se prikazuje.
+
+Četvrti krug
+- Kvantitativna analiza: od koliko radova se krenulo i koliko je preuzeto.
+- Metrika za časopise: koliko smo prihvatili od svega što je časopis objavio u tom periodu.
+- Ista metrika za autore: koliko smo preuzeli od svega što je autor objavio u tom periodu.
+- Kvalitativna analiza: ručno pogledati da li su radovi objavljeni i da li su u temi.
+- Segedinac i Savić imaju rad, pa on mora da bude u bazi.

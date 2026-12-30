@@ -1,25 +1,21 @@
 {% extends "base.html" %}
+{% from "results.html" import results %}
+{% block title %}{{ q or "Search" }}{% endblock %}
 {% block content %}
   {% if error %}
-    <p>{{ error }}</p>
+    <p class="card">{{ error }}</p>
   {% elif groups is none %}
-    <p class="muted">Search by meaning ranks results by similarity to the query. Search by name finds authors exactly.</p>
+    <h1>Papers, authors, journals and concepts in one space</h1>
+    <p>Search by meaning finds what is close to your question, even when the words differ. Search by name finds an author exactly.</p>
+    <p class="muted">The collection starts from the talks of the EMPG 2026 meeting and grows through references and new journal issues.</p>
   {% else %}
+    <h1>{{ q }}</h1>
+    <p class="muted">Closest by meaning. The number is the similarity to your question.</p>
     {% for group in groups %}
-      <h2>{{ group.label }}</h2>
-      {% if group.cards %}
-        <ol>
-          {% for c in group.cards %}
-            <li>
-              {% if c.href %}<a href="{{ c.href }}">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}
-              <span class="score">({{ "%.3f"|format(c.score) }})</span>
-              {% if c.details %}<div class="muted">{{ c.details }}</div>{% endif %}
-            </li>
-          {% endfor %}
-        </ol>
-      {% else %}
-        <p class="muted">Nothing of this type yet.</p>
-      {% endif %}
+      <section class="card">
+        <h2>{{ group.label }}</h2>
+        {% if group.cards %}{{ results(group.cards) }}{% else %}<p class="muted">Nothing of this type yet.</p>{% endif %}
+      </section>
     {% endfor %}
   {% endif %}
 {% endblock %}

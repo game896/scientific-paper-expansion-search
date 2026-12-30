@@ -1,17 +1,36 @@
 {% extends "base.html" %}
 {% block title %}Map{% endblock %}
+{% block head %}
+<style>
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 32px; margin-bottom: 12px; }
+  .switch { display: inline-flex; padding: 3px; border-radius: 8px; background: var(--page); border: 1px solid var(--line); }
+  .switch input { position: absolute; opacity: 0; }
+  .switch span { display: block; padding: 6px 16px; border-radius: 6px; color: var(--muted); cursor: pointer; }
+  .switch input:checked + span { background: var(--surface); color: var(--accent); font-weight: 600; box-shadow: 0 1px 2px #0003; }
+  .switch input:focus-visible + span { outline: 2px solid var(--accent); }
+  .filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  .filter input { width: 220px; }
+  #plot { width: 100%; height: min(72vh, 680px); min-height: 420px; }
+</style>
+{% endblock %}
 {% block content %}
-  <h2>Map</h2>
-  <style>.choice input { width: auto; margin: 0 4px 0 0; } .choice label { margin-right: 18px; }</style>
-  <p class="choice">
-    <label><input type="radio" name="kind" value="authors" checked>Authors</label>
-    <label><input type="radio" name="kind" value="papers">Papers</label>
-  </p>
+  <h1>Map</h1>
   <p id="about" class="muted"></p>
-  <p><label id="slider-label" for="slider"></label><br>
-     <input type="range" id="slider" style="width:320px"> <span id="shown" class="muted"></span></p>
-  <p id="status" class="muted"></p>
-  <div id="plot" style="width:100%;height:640px"></div>
+  <section class="card">
+    <div class="controls">
+      <div class="switch" role="radiogroup" aria-label="What the map shows">
+        <label><input type="radio" name="kind" value="authors" checked><span>Authors</span></label>
+        <label><input type="radio" name="kind" value="papers"><span>Papers</span></label>
+      </div>
+      <div class="filter">
+        <label id="slider-label" for="slider"></label>
+        <input type="range" id="slider">
+        <span id="shown" class="muted"></span>
+      </div>
+    </div>
+    <div id="plot"></div>
+    <p id="status" class="muted"></p>
+  </section>
   <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
   <script>
     // what each map shows and what its slider filters by
@@ -27,7 +46,7 @@
       },
       papers: {
         about: "Papers with similar content are close together, and each is linked to its closest papers by meaning. "
-             + "Darker points are more relevant to the conference talks. Click a point to open the paper on OpenAlex.",
+             + "Stronger blue means more relevant to the conference talks. Click a point to open the paper on OpenAlex.",
         slider: "Show papers with relevance at least",
         format: v => v.toFixed(2),
         size: n => 9,
@@ -38,6 +57,7 @@
     const status = document.getElementById("status"), slider = document.getElementById("slider");
     const plot = document.getElementById("plot");
     let kind = "authors", data = null;
+    const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
     function draw() {
       const k = KINDS[kind], min = parseFloat(slider.value);
@@ -51,19 +71,19 @@
       }
       const values = data.nodes.map(n => n.value);
       const links = { type: "scatter", mode: "lines", x: lx, y: ly, hoverinfo: "skip",
-                      line: { color: "rgba(140,140,140,0.35)", width: 1 } };
+                      line: { color: css("--line"), width: 1 } };
       const points = {
         type: "scatter", mode: "markers+text",
         x: shown.map(n => n.x), y: shown.map(n => n.y),
         text: shown.map(n => n.label), textposition: "top center", textfont: { size: 11 },
         customdata: shown.map(n => n.href), hovertext: shown.map(k.hover), hoverinfo: "text",
-        marker: { size: shown.map(k.size), opacity: 0.85, line: { color: "#fff", width: 1 },
-                  color: kind === "papers" ? shown.map(n => n.value) : "#2b59c3",
-                  colorscale: "Blues", cmin: Math.min(...values), cmax: Math.max(...values) },
+        marker: { size: shown.map(k.size), opacity: 0.85, line: { color: css("--surface"), width: 1.5 },
+                  color: kind === "papers" ? shown.map(n => n.value) : css("--issues"),
+                  colorscale: [[0, css("--track")], [1, css("--issues")]], cmin: Math.min(...values), cmax: Math.max(...values) },
       };
       const layout = { showlegend: false, hovermode: "closest", margin: { l: 10, r: 10, t: 10, b: 10 },
                        paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
-                       font: { color: getComputedStyle(document.body).color },
+                       font: { color: css("--ink"), family: "Segoe UI, system-ui, sans-serif" },
                        xaxis: { visible: false }, yaxis: { visible: false } };
       // keep the zoom when only the slider moves
       if (plot.layout && plot.dataset.kind === kind) { layout.xaxis.range = plot.layout.xaxis.range; layout.yaxis.range = plot.layout.yaxis.range; }

@@ -15,7 +15,7 @@ class EntityState(BaseModel):
 class FrontierEntry(BaseModel):
     """An accepted paper whose references have not been followed yet."""
 
-    depth: int  # steps from a root paper (a paper found for a conference talk has depth 0)
+    depth: int  # steps from a root paper (a paper of a conference talk or a new issue has depth 0)
     references: list[str]
 
 
@@ -45,14 +45,13 @@ class State(BaseModel):
     vector store; this only tracks which accepted papers an author/journal appeared in, to decide
     when to create their profile and whom to crawl next."""
 
-    last_run: str | None = None
-    fetched_authors: list[str] = []
+    first_run: str | None = None  # journals are followed from this day on, unless JOURNALS_SINCE says otherwise
     authors: dict[str, EntityState] = {}
     journals: dict[str, EntityState] = {}
     frontier: dict[str, FrontierEntry] = {}  # paper item id -> references still to follow
     selectivity: dict[str, Selectivity] = {}  # source of candidates (talk, reference, ...) -> counts
     journal_checked: dict[str, str] = {}  # journal id -> date up to which its new issues were taken
-    talks_searched: list[str] = []  # conference talks whose closest work was already looked for
+    talk_papers: dict[str, str] = {}  # conference talk -> its paper in the database; the other talks are looked up again
 
 
 def load_state(path: Path) -> State:

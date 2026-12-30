@@ -1,0 +1,12 @@
+{# One list of search results, shared by the search page and the author page #}
+{% macro results(cards) %}
+  <ul class="results">
+    {% for c in cards %}
+      <li>
+        <span class="title">{% if c.href %}<a href="{{ c.href }}">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}</span>
+        <span class="score" title="Similarity of meaning, 1.000 is the same">{{ "%.3f"|format(c.score) }}</span>
+        {% if c.details %}<span class="muted">{{ c.details }}</span>{% endif %}
+      </li>
+    {% endfor %}
+  </ul>
+{% endmacro %}

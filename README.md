@@ -22,5 +22,66 @@
 - Izlaganja pretražujem samo jednom, jer su ponovne pretrage donosile nevezane novije radove.
 - Na mapu sam dodao radove i klizač: za autore po broju radova, za radove po oceni relevantnosti.
 - Za probu sam hteo Journal of Mathematical Psychology, ali u OpenAlex-u ima apstrakt za samo 8 od 81 rada iz 2020, pa sam uzeo Psychological Review.
-- Napravio sam probu u posebnoj bazi: kreće od radova Psychological Review iz 2020, ide po pola godine do danas samo preko novih izdanja časopisa, i proverava da li je stigla do poslednjeg broja. Tok i rezultat se vide na stranici Trial.
+- Napravio sam probu u posebnoj bazi: kreće od radova Psychological Review iz 2020, ide po pola godine do danas samo preko novih izdanja časopisa, i proverava da li je stigla do poslednjeg broja. Posle toga sam je uklonio iz projekta, jer je pokazala da širenje preko časopisa radi.
+- Rad sa izlaganja sam ranije tražio samo po naslovu, pa sam često dobijao tuđ rad na sličnu temu. Sada uzimam samo rad koji je napisao bar jedan od autora izlaganja i koji je dovoljno sličan izlaganju.
+- Autori izlaganja služe samo za tu potvrdu. Oblast se i dalje širi preko referenci (unazad) i novih izdanja časopisa (unapred).
+- Izlaganje za koje rad nije nađen tražim ponovo pri svakom pokretanju, jer rad često izađe tek posle konferencije.
+- Nova izdanja časopisa se prate od dana prvog pokretanja, a u podešavanjima može da se zada i raniji datum. Ja sam zadao januar 2025, da odmah vidim kako širenje radi.
+- Bazu sam napunio ispočetka po novim pravilima. Kad se dnevna Gemini kvota potroši, prikupljanje stane i sledeći put nastavi gde je stalo.
+- Napravio sam stranicu sa analizom i sredio izgled svih stranica.
+- Uklonio sam staro širenje preko ručno zadatih autora, jer se više ne koristi.
 
+# Analiza baze
+
+Stanje 30. decembra 2026, za period od januara 2025.
+
+## Od koliko se krenulo i koliko je preuzeto
+
+- Krenuo sam od 48 izlaganja sa konferencije EMPG 2026. Za 26 je nađen rad njihovih autora na istu temu.
+- Ukupno je pregledano 720 radova, a u bazu je ušlo 240, što je 33%.
+- Najviše radova je došlo iz novih izdanja časopisa (126), zatim iz referenci (88) i sa konferencije (26).
+- Od radova koji nisu ušli, 204 nemaju apstrakt, a 221 nije dovoljno blizu temi konferencije. Preostalih 55 još nije ocenjeno, jer je prikupljanje pre toga stalo (zbog Gemini kvote ili zadate granice broja radova).
+
+![Pregled: početak i izvori radova](slike/analiza-pregled.png)
+
+## Radovi kroz vreme
+
+Stubići pokazuju koliko radova u bazi je objavljeno u kom mesecu i odakle su došli, a linija ispod njih ukupan broj. Traka na dnu se prevlači, pa se tako prelazi i na starije godine.
+
+![Radovi po datumu objavljivanja](slike/analiza-kroz-vreme.png)
+
+## Časopisi
+
+- Metrika je udeo prihvaćenih radova u svemu što je časopis objavio u delu perioda koji je pregledan. Ukupan broj radova dobijam iz OpenAlex-a.
+- Psychometrika je pregledana cela: prihvaćeno je 106 od 196 radova (54%).
+- Behavior Research Methods je pregledan do jula 2025: prihvaćen je 21 od 202 rada (10%). To je širi časopis, pa je manji udeo očekivan.
+- Ostali časopisi su ušli preko referenci, a njihova nova izdanja još nisu pregledana.
+
+![Udeo prihvaćenih radova po časopisima](slike/analiza-casopisi.png)
+
+## Autori
+
+Ista metrika važi za autore: koliko od svega što su objavili od 2025. imamo u bazi. Ostale radove tih autora samo brojim, ne preuzimam ih. Autori izlaganja su označeni sa „talk“.
+
+![Udeo radova u bazi po autorima](slike/analiza-autori.png)
+
+## Provera: Segedinac i Savić
+
+Njihov rad MCAR-IITA je u bazi. Nađen je preko izlaganja sa konferencije i potvrđen preko autora, a imena nigde nisu upisana u kod. U OpenAlex-u se za sada vodi na Zenodu, a ne u časopisu.
+
+![Stranica autora: Milan Segedinac](slike/autor.png)
+
+## Mapa i pretraga
+
+Na mapi su bliski autori blizu jedan drugom, a veća tačka znači više radova u bazi. Klizačem se bira koliko autora se prikazuje, a prekidačem se prelazi na radove.
+
+![Mapa autora](slike/mapa.png)
+
+Pretraga po značenju ređa radove, autore, časopise i pojmove po sličnosti sa upitom.
+
+![Pretraga po značenju](slike/pretraga.png)
+
+## Šta još nije urađeno
+
+- Ručni pregled uzorka radova: da li su objavljeni i da li su zaista u temi.
+- Pregled novih izdanja ostalih časopisa i preostalih referenci.

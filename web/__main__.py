@@ -10,6 +10,7 @@ import webbrowser
 
 import uvicorn
 
+from conference import ConferenceError
 from config import SeedError, SettingsError, load_seed, load_settings
 from store import StoreError
 from web import create_web_app
@@ -19,7 +20,7 @@ def main() -> int:
     try:
         settings = load_settings()
         app = create_web_app(settings, load_seed(settings.seed_path))
-    except (SettingsError, SeedError, StoreError) as exc:
+    except (SettingsError, SeedError, ConferenceError, StoreError) as exc:
         print(exc)
         return 1
     logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")

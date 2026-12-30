@@ -28,12 +28,3 @@ class Paper(BaseModel):
     published: str = ""  # publication date, YYYY-MM-DD
     volume: str = ""
     issue: str = ""
-
-
-class AuthorMatch(BaseModel):
-    """An author found by name, with enough detail for a person to check the match."""
-
-    source_id: str
-    name: str
-    works_count: int = 0
-    institution: str = ""

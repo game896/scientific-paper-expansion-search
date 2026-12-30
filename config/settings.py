@@ -1,7 +1,8 @@
-﻿from pathlib import Path
+﻿from datetime import date
+from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, ValidationError, model_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -33,11 +34,8 @@ class Settings(BaseSettings):
     # the starting point: talks of the EMPG 2026 meeting (Indico JSON export), saved to a file on first use
     conference_export_url: str = "https://conferences.uibk.ac.at/export/event/117.json?detail=contributions"
     conference_path: Path = Path("data/conference.json")
-    # where collection starts: the conference talks (then growth by references), or seed.yaml (growth by authors)
-    seed_source: Literal["conference", "yaml", "journal"] = "conference"
-    # used only when seed_source is "journal" (the trial): start from this journal's papers of this year
-    start_journal_id: str = ""
-    start_year: int = 2020
+    # new issues of the journals are taken from this day on; empty means from the day of the first run
+    journals_since: date | None = None
 
     max_papers: int = Field(default=3000, gt=0)
     # mean similarity to the 3 closest conference abstracts; calibrated on accepted papers vs. keyword-search noise
@@ -47,6 +45,11 @@ class Settings(BaseSettings):
     web_port: int = Field(default=8000, ge=1, le=65535)
 
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    @field_validator("journals_since", mode="before")
+    @classmethod
+    def _empty_is_none(cls, value):
+        return value or None
 
     @model_validator(mode="after")
     def _floor_below_threshold(self) -> "Settings":

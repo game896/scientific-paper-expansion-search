@@ -6,6 +6,7 @@ Example:  python main.py 25
 import logging
 import sys
 
+from conference import ConferenceError
 from config import SeedError, SettingsError, load_seed, load_settings
 from embeddings import EmbeddingError
 from llm import LLMError
@@ -33,7 +34,7 @@ def main() -> int:
     try:
         settings = load_settings()
         pipeline = create_pipeline(settings, load_seed(settings.seed_path))
-    except (SettingsError, SeedError, StoreError) as exc:
+    except (SettingsError, SeedError, ConferenceError, StoreError) as exc:
         print(exc)
         return 1
     logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s", datefmt="%H:%M:%S")
@@ -41,7 +42,7 @@ def main() -> int:
     try:
         report = pipeline.run(limit=limit)
     except (PipelineError, SourceError, EmbeddingError, LLMError, StoreError) as exc:
-        print(f"Prikupljanje nije uspelo: {exc}")
+        print(f"Prikupljanje je prekinuto: {exc}\nPrikupljeni radovi su sačuvani. Pokreni ponovo i nastavlja gde je stalo.")
         return 1
     print("\n" + report.summary())
     return 0

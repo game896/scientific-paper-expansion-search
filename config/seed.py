@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError, model_validator
+from pydantic import BaseModel, ValidationError
 
 
 class SeedError(Exception):
@@ -13,26 +13,10 @@ class FieldInfo(BaseModel):
     description: str
 
 
-class SeedPaper(BaseModel):
-    title: str
-    doi: str | None = None
-
-
-class SeedAuthor(BaseModel):
-    name: str
-    openalex_id: str | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_plain_name(cls, value: object) -> object:
-        return {"name": value} if isinstance(value, str) else value
-
-
 class Seed(BaseModel):
+    """The field the collection is about; used in the questions to Gemini and as the title of the site."""
+
     field: FieldInfo
-    authors: list[SeedAuthor] = Field(min_length=1)
-    papers: list[SeedPaper] = Field(min_length=1)
-    keywords: list[str] = Field(min_length=1)
 
 
 def load_seed(path: Path) -> Seed:

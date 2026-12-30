@@ -6,30 +6,30 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from conference import Talk
-from config import Seed, Settings
-from embeddings import Embedder
+from config import Settings
+from embeddings import Embedder, cosine
 from enrich import Enricher
 from llm import LLMError
-from pipeline.legacy import SeedAuthorGrowth
 from pipeline.relevance import RelevanceFilter
 from pipeline.report import RunReport
 from pipeline.state import EntityState, FrontierEntry, Selectivity, State, load_state, save_state
+from pipeline.talks import TALK_MATCH_MIN, confirmed_by, shortlist
 from sources import Paper, Source, SourceError
 from store import Item, VectorStore
 
 log = logging.getLogger(__name__)
 
-TALK_SEARCH_LIMIT = 1  # the one work closest to a talk's title (often the talk's own paper or a close one)
+TALK_CANDIDATES = 50  # works of a talk's authors looked at for that talk
+TALK_SHORTLIST = 5  # of those, the ones compared with the talk by embedding
 MAX_DEPTH = 2  # references are followed at most this many steps from a root
 REFERENCES_PER_PAPER = 50  # referenced works taken from one paper
 JOURNAL_MIN_PAPERS = 3  # accepted papers a journal needs before its new issues are followed
 JOURNALS_PER_RUN = 10
-JOURNAL_WORKS_PER_RUN = 50  # newest works taken from one journal in one run
-JOURNAL_FIRST_LOOKBACK_DAYS = 365  # how far back the first look at a journal goes
-START_PAPERS = 100  # trial: papers taken from the start journal's start year
-MIN_AUTHOR_PAPERS = 2  # authors seen less often get no profile (seed authors always do)
+JOURNAL_WORKS_PER_RUN = 100  # works taken from one journal in one run, oldest first; the next run continues
+MIN_AUTHOR_PAPERS = 2  # authors and journals seen less often get no profile
 MIN_JOURNAL_PAPERS = 3
 PROGRESS_EVERY = 25
+LLM_FAILURES_IN_A_ROW = 3  # then the run stops (the daily quota is most likely used up) and the next one continues
 
 
 def paper_item_id(paper: Paper) -> str:
@@ -50,17 +50,16 @@ class _Run:
     report: RunReport
     relevance: RelevanceFilter
     budget: int
-    since: str | None
-    today: date = field(default_factory=date.today)  # a past date in the trial
-    seed_author_ids: set[str] = field(default_factory=set)
+    today: date
     seen: set[str] = field(default_factory=set)
+    llm_failures: int = 0  # in a row
+    vectors: dict[str, list[float]] = field(default_factory=dict)  # papers already embedded in this run
 
 
 class Pipeline:
     def __init__(
         self,
         settings: Settings,
-        seed: Seed,
         source: Source,
         embedder: Embedder,
         store: VectorStore,
@@ -70,7 +69,6 @@ class Pipeline:
         talks: list[Talk],
     ) -> None:
         self._settings = settings
-        self._seed = seed
         self._source = source
         self._embedder = embedder
         self._store = store
@@ -80,36 +78,27 @@ class Pipeline:
         self._talks = talks  # the conference the collection starts from
 
     def run(self, limit: int | None = None, today: date | None = None) -> RunReport:
-        """One collection run. `today` replaces the real date, so the trial can replay past years."""
+        """One collection run: the talks' own papers, new issues of the journals, then references.
+        `today` replaces the real date in checks."""
         threshold = self._settings.relevance_threshold
         floor = self._settings.relevance_floor
         reference_vectors = self._reference_vectors()
         room = self._settings.max_papers - self._store.count("paper")
         state = load_state(self._state_path)
+        state.first_run = state.first_run or (today or date.today()).isoformat()
         ctx = _Run(
             state=state,
             report=RunReport(threshold=threshold, floor=floor),
             relevance=RelevanceFilter(reference_vectors, threshold, floor),
             budget=max(0, min(room, limit) if limit else room),
-            since=state.last_run,
             today=today or date.today(),
         )
         try:
-            if self._settings.seed_source == "journal":  # the trial: one journal's year, then new issues only
-                self._collect_start_journal(ctx)
-                self._follow_journals(ctx)
-            elif self._starts_from_conference():
-                self._collect_conference(ctx)
-                self._follow_journals(ctx)
-                self._expand_references(ctx)
-            else:
-                old_way = SeedAuthorGrowth(self._source, self._seed, self._ingest, self._guarded)
-                old_way.collect(ctx)
-                old_way.expand(ctx)
+            self._collect_conference(ctx, reference_vectors)
+            self._follow_journals(ctx)
+            self._expand_references(ctx)
             self._build_entities(ctx)
         finally:
-            if ctx.budget > 0:  # only a complete run may move the "since" date forward
-                state.last_run = ctx.today.isoformat()
             save_state(self._state_path, state)
         ctx.report.budget_exhausted = ctx.budget <= 0
         return ctx.report
@@ -132,41 +121,33 @@ class Pipeline:
 
     # ---- collecting candidates -------------------------------------------------
 
-    def _starts_from_conference(self) -> bool:
-        return self._settings.seed_source == "conference" and bool(self._talks)
+    def _collect_conference(self, ctx: _Run, reference_vectors: list[list[float]]) -> None:
+        """Roots: the published paper of each conference talk, confirmed by the talk's authors.
 
-    def _collect_conference(self, ctx: _Run) -> None:
-        """Roots: for each conference talk, the published work closest to its title (talks have no references).
-
-        Each talk is searched once. Searching it again in later runs only brings newer papers with a similar
-        title, not the talk's own work; what is new comes through the journals instead.
+        A talk whose paper was not found is looked up again in every run, because the paper often comes out
+        after the conference. A talk without a paper of its own brings nothing: no other paper takes its place.
         """
-        for talk in self._talks:
+        talks = [t for t in self._talks if t.abstract]  # the reference vectors are the vectors of these talks
+        for talk, talk_vector in zip(talks, reference_vectors):
             if ctx.budget <= 0:
                 return
-            if talk.id in ctx.state.talks_searched:
+            if talk.id in ctx.state.talk_papers:
                 continue
-            papers = self._guarded(ctx, lambda: self._source.search_works(talk.title, None, TALK_SEARCH_LIMIT))
-            if papers is None:
-                continue  # source error: try this talk again next run
-            if papers:
-                self._ingest(ctx, papers, depth=0, source="talk")
-            if ctx.budget > 0:  # its candidate was fully handled
-                ctx.state.talks_searched.append(talk.id)
-
-    def _collect_start_journal(self, ctx: _Run) -> None:
-        """Trial start: the papers the start journal published in the start year (once). From then on the
-        journal is followed like any other, from the end of that year."""
-        journal_id, year = self._settings.start_journal_id, self._settings.start_year
-        if not journal_id or journal_id in ctx.state.journal_checked:
-            return
-        papers = self._guarded(ctx, lambda: self._source.works_in_journal(journal_id, f"{year}-01-01", START_PAPERS, f"{year}-12-31"))
-        if papers is None:
-            return
-        log.info("Start: %d papers of %s from %d", len(papers), journal_id, year)
-        self._ingest(ctx, papers, source="start")
-        if ctx.budget > 0:
-            ctx.state.journal_checked[journal_id] = f"{year}-12-31"
+            papers = self._guarded(ctx, lambda: self._source.works_by_people(
+                [p.name for p in talk.authors], talk.title, TALK_CANDIDATES))
+            candidates = shortlist(talk, papers or [], TALK_SHORTLIST)
+            self._embed(ctx, candidates)
+            scored = [(cosine(ctx.vectors[paper_item_id(p)], talk_vector), p) for p in candidates]
+            for match, paper in sorted(scored, key=lambda s: -s[0]):
+                if match < TALK_MATCH_MIN:
+                    break
+                self._ingest(ctx, [paper], depth=0, source="talk")
+                if self._store.get(paper_item_id(paper)) is not None:
+                    ctx.state.talk_papers[talk.id] = paper_item_id(paper)
+                    log.info("Talk '%s' -> '%s' (%.3f), confirmed by %s",
+                             talk.title[:60], paper.title[:60], match, ", ".join(confirmed_by(talk, paper)))
+                    break  # one paper per talk; the next closest only when this one did not enter
+        log.info("Conference: %d of %d talks have a paper in the database", len(ctx.state.talk_papers), len(self._talks))
 
     def _follow_journals(self, ctx: _Run) -> None:
         """Growth forward in time: the new issues of the journals the field is published in.
@@ -178,8 +159,7 @@ class Pipeline:
         for journal_id in self._journals_to_follow(ctx):
             if ctx.budget <= 0:
                 return
-            first_look = (ctx.today - timedelta(days=JOURNAL_FIRST_LOOKBACK_DAYS)).isoformat()
-            since = ctx.state.journal_checked.get(journal_id, first_look)
+            since = ctx.state.journal_checked.get(journal_id, self._first_look(ctx))
             if since >= ctx.today.isoformat():
                 continue
             papers = self._guarded(ctx, lambda: self._source.works_in_journal(
@@ -188,18 +168,31 @@ class Pipeline:
                 continue
             name = ctx.state.journals[journal_id].name if journal_id in ctx.state.journals else journal_id
             log.info("New issues of %s, %s to %s: %d candidates", name, since, ctx.today, len(papers))
+            failures = ctx.report.enrich_failures
             self._ingest(ctx, papers, depth=0, source="journal")
-            if ctx.budget > 0:  # all of them were looked at; otherwise the next run starts again from the same date
-                ctx.state.journal_checked[journal_id] = ctx.today.isoformat()
+            # all of them were judged; otherwise the next run starts again from the same date
+            if ctx.budget > 0 and ctx.report.enrich_failures == failures:
+                ctx.state.journal_checked[journal_id] = self._checked_to(papers, since, ctx.today)
+
+    def _first_look(self, ctx: _Run) -> str:
+        """Where following a journal starts: the configured day, or the day of the first run."""
+        return self._settings.journals_since.isoformat() if self._settings.journals_since else ctx.state.first_run
+
+    @staticmethod
+    def _checked_to(papers: list[Paper], since: str, today: date) -> str:
+        """The day the next look starts from: today, or the last day reached when a journal had more to give."""
+        if len(papers) < JOURNAL_WORKS_PER_RUN * 0.9:  # a few works without a title may have been left out
+            return today.isoformat()
+        last = papers[-1].published
+        return last if last > since else (date.fromisoformat(since) + timedelta(days=1)).isoformat()
 
     def _journals_to_follow(self, ctx: _Run) -> list[str]:
         """Venues that are real journals (not preprint servers or repositories), with at least JOURNAL_MIN_PAPERS
         accepted papers whose mean relevance is at least halfway between the two thresholds. Largest first."""
         min_mean = (ctx.relevance.reject_below + ctx.relevance.accept_at) / 2
-        start = self._settings.start_journal_id if self._settings.seed_source == "journal" else ""
-        chosen = [start] if start in ctx.state.journal_checked else []
+        chosen: list[str] = []
         for journal_id, entity in sorted(ctx.state.journals.items(), key=lambda j: -len(j[1].paper_ids)):
-            if journal_id == start or len(entity.paper_ids) < JOURNAL_MIN_PAPERS:
+            if len(entity.paper_ids) < JOURNAL_MIN_PAPERS:
                 continue
             if not entity.kind:  # recorded before the kind was kept
                 kind = self._guarded(ctx, lambda: self._source.journal_kind(journal_id))
@@ -223,6 +216,7 @@ class Pipeline:
         work passes the same relevance check before it enters.
         """
         frontier = ctx.state.frontier
+        unfinished: dict[str, FrontierEntry] = {}  # some reference was skipped or not reached: again next run
         while frontier and ctx.budget > 0:
             paper_id = min(frontier, key=lambda p: frontier[p].depth)
             entry = frontier.pop(paper_id)
@@ -233,10 +227,18 @@ class Pipeline:
                 continue
             papers = self._guarded(ctx, lambda: self._source.works_by_ids(wanted))
             if papers is None:
-                frontier[paper_id] = entry  # try this paper again next run
-                return
+                unfinished[paper_id] = entry  # try this paper again next run
+                break
             log.info("References of %s (depth %d): %d candidates", paper_id, entry.depth, len(papers))
-            self._ingest(ctx, papers, depth=entry.depth + 1, source="reference")
+            failures = ctx.report.enrich_failures
+            try:
+                self._ingest(ctx, papers, depth=entry.depth + 1, source="reference")
+            except Exception:  # e.g. the daily Gemini quota is used up: this paper is not done yet
+                frontier.update({**unfinished, paper_id: entry})
+                raise
+            if ctx.budget <= 0 or ctx.report.enrich_failures > failures:
+                unfinished[paper_id] = entry
+        frontier.update(unfinished)
 
     def _guarded(self, ctx: _Run, call):
         try:
@@ -254,9 +256,8 @@ class Pipeline:
             entry = counts.setdefault(source, Selectivity())
             setattr(entry, field, getattr(entry, field) + n)
 
-    def _ingest(self, ctx: _Run, papers: list[Paper], exempt: bool = False, depth: int | None = None,
-                source: str = "seed") -> None:
-        """Filter and store candidates. `depth` (steps from a conference root) is given when growing by references;
+    def _ingest(self, ctx: _Run, papers: list[Paper], depth: int, source: str) -> None:
+        """Filter and store candidates. `depth` is the number of steps from a conference paper or a new issue;
         `source` says where the candidates came from, for the selectivity counts."""
         report = ctx.report
         unique = [p for p in papers if paper_item_id(p) not in ctx.seen]
@@ -267,26 +268,26 @@ class Pipeline:
         fresh = [p for p in unique if paper_item_id(p) not in known]
         report.duplicates += len(unique) - len(fresh)
         self._count(ctx, source, "known", len(unique) - len(fresh))
-        if not exempt:
-            # entry condition: a paper must have an abstract, so it can be judged and searched by its content
-            with_abstract = [p for p in fresh if p.abstract.strip()]
-            report.no_abstract += len(fresh) - len(with_abstract)
-            self._count(ctx, source, "no_abstract", len(fresh) - len(with_abstract))
-            fresh = with_abstract
+        # entry condition: a paper must have an abstract, so it can be judged and searched by its content
+        with_abstract = [p for p in fresh if p.abstract.strip()]
+        report.no_abstract += len(fresh) - len(with_abstract)
+        self._count(ctx, source, "no_abstract", len(fresh) - len(with_abstract))
+        fresh = with_abstract
         if not fresh:
             return
-        vectors = self._embedder.embed_documents([_paper_text(p) for p in fresh])
-        for paper, vector in zip(fresh, vectors):
+        self._embed(ctx, fresh)
+        for paper in fresh:
+            vector = ctx.vectors[paper_item_id(paper)]
             if ctx.budget <= 0:
                 return
             score = ctx.relevance.score(vector)
-            decision = "accept" if exempt else ctx.relevance.decide(score)
+            decision = ctx.relevance.decide(score)
             if decision == "ask":
                 try:
                     decision = "accept" if self._enricher.is_relevant(paper) else "reject"
                 except LLMError as exc:
                     log.warning("No relevance verdict for '%s' (will retry next run): %s", paper.title[:60], exc)
-                    report.enrich_failures += 1
+                    self._llm_failed(ctx)
                     continue
                 report.llm_judged += 1
                 self._count(ctx, source, "judged")
@@ -298,20 +299,34 @@ class Pipeline:
                 concepts = self._enricher.concepts_for(paper)
             except LLMError as exc:
                 log.warning("Skipping '%s' (will retry next run): %s", paper.title[:60], exc)
-                report.enrich_failures += 1
+                self._llm_failed(ctx)
                 continue
-            self._store_paper(ctx, paper, vector, score, exempt, concepts)
-            if depth is not None and depth < MAX_DEPTH and paper.references:
+            ctx.llm_failures = 0
+            self._store_paper(ctx, paper, vector, score, concepts, source)
+            if depth < MAX_DEPTH and paper.references:
                 ctx.state.frontier[paper_item_id(paper)] = FrontierEntry(depth=depth, references=paper.references)
             report.accepted += 1
             self._count(ctx, source, "accepted")
-            report.seed_accepted += int(exempt)
             report.accepted_scores.append((paper.title, score))
             ctx.budget -= 1
             if report.accepted % PROGRESS_EVERY == 0:
                 log.info("Accepted %d papers so far", report.accepted)
 
-    def _store_paper(self, ctx: _Run, paper: Paper, vector: list[float], score: float, seed: bool, concepts) -> None:
+    def _llm_failed(self, ctx: _Run) -> None:
+        """One failure skips one paper; several in a row stop the run. Called while handling the LLMError."""
+        ctx.report.enrich_failures += 1
+        ctx.llm_failures += 1
+        if ctx.llm_failures >= LLM_FAILURES_IN_A_ROW:
+            raise
+
+    def _embed(self, ctx: _Run, papers: list[Paper]) -> None:
+        """Vectors of these papers, each embedded once per run."""
+        missing = [p for p in papers if paper_item_id(p) not in ctx.vectors]
+        if missing:
+            vectors = self._embedder.embed_documents([_paper_text(p) for p in missing])
+            ctx.vectors.update((paper_item_id(p), v) for p, v in zip(missing, vectors))
+
+    def _store_paper(self, ctx: _Run, paper: Paper, vector: list[float], score: float, concepts, source: str) -> None:
         pid = paper_item_id(paper)
         new_concepts = []
         known = self._store.existing_ids([c.id for c in concepts])
@@ -320,7 +335,7 @@ class Pipeline:
                 new_concepts.append(concept)
                 known.add(concept.id)
         items = [
-            Item(id=pid, type="paper", text=_paper_text(paper), vector=vector, metadata=_paper_metadata(paper, score, seed, concepts))
+            Item(id=pid, type="paper", text=_paper_text(paper), vector=vector, metadata=_paper_metadata(paper, score, concepts, source))
         ]
         if new_concepts:
             concept_vectors = self._embedder.embed_documents([c.text for c in new_concepts])
@@ -341,9 +356,7 @@ class Pipeline:
 
     def _build_entities(self, ctx: _Run) -> None:
         state = ctx.state
-        authors = {
-            a: e for a, e in state.authors.items() if len(e.paper_ids) >= MIN_AUTHOR_PAPERS or a in ctx.seed_author_ids
-        }
+        authors = {a: e for a, e in state.authors.items() if len(e.paper_ids) >= MIN_AUTHOR_PAPERS}
         journals = {j: e for j, e in state.journals.items() if len(e.paper_ids) >= MIN_JOURNAL_PAPERS}
         ctx.report.authors_added = self._add_profiles(authors, "author", self._enricher.author_profile, ctx)
         ctx.report.journals_added = self._add_profiles(journals, "journal", self._enricher.journal_profile, ctx)
@@ -393,11 +406,11 @@ class Pipeline:
         return papers
 
 
-def _paper_metadata(paper: Paper, score: float, seed: bool, concepts) -> dict:
+def _paper_metadata(paper: Paper, score: float, concepts, source: str) -> dict:
     meta: dict = {
         "title": paper.title,
         "relevance": round(score, 4),
-        "seed": seed,
+        "source": source,  # talk, journal or reference
         "has_abstract": bool(paper.abstract),
         "first_seen": _today(),
         "authors": "; ".join(a.name for a in paper.authors),

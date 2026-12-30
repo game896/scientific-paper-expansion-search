@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}Analysis{% endblock %}
+{% block head %}
+<style>
+  .figures { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 18px; }
+  .figure { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+  .figure b { display: block; font-size: 2rem; line-height: 1.15; font-weight: 650; }
+  .figure span { color: var(--muted); font-size: .92rem; }
+  .key { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 9px; }
+  .meter { display: inline-block; width: 76px; height: 8px; border-radius: 4px; background: var(--track); margin-right: 10px; overflow: hidden; }
+  .meter i { display: block; height: 100%; border-radius: 4px; background: var(--issues); }
+  .tag { margin-left: 8px; padding: 1px 7px; border-radius: 5px; background: var(--accent-soft); color: var(--accent); font-size: .8rem; }
+  #sources tr:last-child td { font-weight: 650; }
+  #journals td:nth-child(3), td.share { white-space: nowrap; }
+  .percent { display: inline-block; min-width: 2.9em; }
+  #chart { width: 100%; height: 500px; }
+  /* the part of the strip outside the chosen period */
+  #chart .rangeslider-mask-min, #chart .rangeslider-mask-max { fill: var(--page) !important; fill-opacity: .65 !important; }
+  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 14px; }
+  .filters input[type=range] { width: 200px; }
+  .filters input[type=search] { width: 220px; margin-left: auto; }
+  .tall { max-height: 560px; overflow: auto; }
+  .tall tr:first-child th { position: sticky; top: 0; background: var(--surface); }
+  .card > .muted { margin-top: 14px; }
+  @media (max-width: 760px) { .figures { grid-template-columns: 1fr 1fr; } .filters input[type=search] { margin-left: 0; width: 100%; } }
+</style>
+{% endblock %}
+{% block content %}
+  <h1>Analysis</h1>
+  <p id="status" class="muted">Counting. After a collection run this can take up to a minute...</p>
+  <div id="result" hidden>
+    <div class="figures" id="figures"></div>
+
+    <section class="card">
+      <h2>Where the papers came from</h2>
+      <div class="scroll"><table id="sources"></table></div>
+      <p class="muted">Conference talks: a paper on the subject of a talk, confirmed by the talk's authors. New issues: papers of the
+        followed journals. References: works cited by papers in the database. A paper is accepted when it has an abstract and is
+        close enough to the talks.</p>
+    </section>
+
+    <section class="card">
+      <h2>Papers in the database by date of publication</h2>
+      <div id="chart"></div>
+      <p class="muted">Drag the ends of the strip at the bottom to choose the period, or drag its middle to move through time.</p>
+    </section>
+
+    <section class="card">
+      <h2>Journals: how much of what they published was accepted</h2>
+      <div class="scroll"><table id="journals"></table></div>
+      <p class="muted" id="journals-note"></p>
+    </section>
+
+    <section class="card">
+      <h2>Authors: how much of what they published is in the database</h2>
+      <div class="filters">
+        <label for="slider">With at least</label>
+        <input type="range" id="slider" min="1" step="1" value="1">
+        <span id="shown" class="muted"></span>
+        <input type="search" id="find" aria-label="Filter by name" placeholder="Filter by name">
+      </div>
+      <div class="scroll tall"><table id="authors"></table></div>
+      <p class="muted" id="authors-note"></p>
+    </section>
+  </div>
+  <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+  <script>
+    const SOURCES = [["journal", "New issues", "--issues"], ["talk", "Conference talks", "--talks"], ["reference", "References", "--references"]];
+    const since = d => d.since.endsWith("-01-01") ? d.since.slice(0, 4) : d.since;
+    const $ = id => document.getElementById(id);
+    const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    const plain = s => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const percent = (part, whole) => whole ? (100 * part / whole).toFixed(0) + "%" : "-";
+
+    // everything is set as text, never as HTML: names come from OpenAlex
+    const el = (tag, cls, ...children) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...children); return e; };
+    function share(part, whole) {
+      const fill = el("i"); fill.style.width = (whole ? 100 * part / whole : 0) + "%";
+      return el("span", "share", el("span", "meter", fill), el("span", "percent", percent(part, whole)));
+    }
+    function table(id, heads, rows) {
+      const line = (tag, cells) => el("tr", "", ...cells.map(c => el(tag, c instanceof Element ? c.className : "", c)));
+      $(id).replaceChildren(line("th", heads), ...rows.map(r => line("td", r)));
+    }
+
+    function chart(d) {
+      if (typeof Plotly === "undefined" || !d.timeline.length) return;
+      const months = [...new Set(d.timeline.map(p => p[0]))], x = months.map(m => m + "-01");
+      const traces = SOURCES.map(([key, name, color]) => ({ type: "bar", name, x, hovertemplate: "%{y}",
+        marker: { color: css(color), line: { color: css("--surface"), width: 1 }, cornerradius: 3 },
+        y: months.map(m => d.timeline.filter(p => p[0] === m && p[1] === key).length) }));
+      let sum = 0;
+      traces.push({ type: "scatter", mode: "lines", name: "Total so far", showlegend: false, x, yaxis: "y2", line: { color: css("--ink"), width: 2 },
+        hovertemplate: "%{y}", y: months.map(m => sum += d.timeline.filter(p => p[0] === m).length) });
+      const from = new Date(d.since); from.setMonth(from.getMonth() - 1);
+      const to = new Date(d.counted_on); to.setDate(to.getDate() + 15);
+      const axis = { gridcolor: css("--line"), zeroline: false, fixedrange: true, title: { font: { size: 12 } } };
+      Plotly.newPlot("chart", traces, { barmode: "stack", bargap: 0.25, hovermode: "x unified", margin: { l: 48, r: 12, t: 10, b: 20 },
+        hoverlabel: { bgcolor: css("--surface"), bordercolor: css("--line"), font: { color: css("--ink") } },
+        legend: { orientation: "h", x: 0, y: 1.1, traceorder: "normal" }, paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
+        font: { color: css("--muted"), family: "Segoe UI, system-ui, sans-serif", size: 13 },
+        xaxis: { type: "date", range: [from, to].map(t => t.toISOString().slice(0, 10)), hoverformat: "%B %Y", gridcolor: "rgba(0,0,0,0)", anchor: "y2",
+                 rangeslider: { thickness: 0.1, bgcolor: css("--page"), bordercolor: css("--line"), borderwidth: 1 } },
+        // two panels under each other, one scale each: new papers per month, and the running total
+        yaxis: { ...axis, domain: [0.46, 1], title: { text: "papers per month", font: { size: 12 } } },
+        yaxis2: { ...axis, domain: [0, 0.34], rangemode: "tozero", title: { text: "total so far", font: { size: 12 } } } },
+        { displayModeBar: false, responsive: true });
+    }
+
+    function authors(d) {
+      const min = parseInt($("slider").value), text = plain($("find").value.trim());
+      const rows = d.authors.filter(a => a.all >= min && plain(a.name).includes(text));
+      $("shown").textContent = min + (min === 1 ? " paper" : " papers") + ": " + rows.length + " of " + d.authors.length + " authors";
+      table("authors", ["Author", "Published since " + since(d), "Of those in the database", "Share", "In the database, all years"],
+        rows.map(a => {
+          const link = el("a", "", a.name); link.href = "/author/" + a.id;
+          return [el("span", "", link, ...(a.talk ? [el("span", "tag", "talk")] : [])), a.published, a.accepted, share(a.accepted, a.published), a.all];
+        }));
+    }
+
+    fetch("/analysis/data").then(r => r.json()).then(d => {
+      if (!d.sources) { $("status").textContent = d.message; return; }
+      $("status").textContent = "Period: " + d.since + " to " + d.counted_on + ". The totals are counted in OpenAlex.";
+      $("result").hidden = false;
+      const rows = SOURCES.filter(([key]) => d.sources[key]).map(([key, name, color]) => {
+        const mark = el("i", "key"); mark.style.background = css(color);
+        return [el("span", "", mark, name), d.sources[key]];
+      });
+      const total = f => rows.reduce((n, [, s]) => n + s[f], 0);
+      $("figures").replaceChildren(...[
+        [d.talks, "conference talks to start from"],
+        [d.talks_found, "talks with a paper by their authors"],
+        [total("new"), "papers looked at"],
+        [total("accepted"), "papers accepted, " + percent(total("accepted"), total("new")) + " of them"],
+      ].map(([n, text]) => el("div", "figure", el("b", "", n), el("span", "", text))));
+      table("sources", ["Source", "Looked at", "No abstract", "Rejected", "Accepted", "Share accepted"],
+        rows.map(([name, s]) => [name, s.new, s.no_abstract, s.rejected, s.accepted, share(s.accepted, s.new)])
+          .concat([["Total", total("new"), total("no_abstract"), total("rejected"), total("accepted"), share(total("accepted"), total("new"))]]));
+      chart(d);
+      table("journals", ["Journal", "Published since " + since(d), "Read up to", "Published until then", "With abstract", "Accepted", "Share", "In the database, all years"],
+        d.journals.map(j => j.until ? [j.name, j.published, j.until, j.read, j.with_abstract, j.accepted, share(j.accepted, j.read), j.all]
+                                    : [j.name, j.published, "not read yet", "", "", "", "", j.all]));
+      $("journals-note").textContent = "Journals with at least 3 papers in the database. A journal is read gradually, so the share is measured only "
+        + "on the part read so far. Not read yet: its papers came through references, and its own issues have not been looked at.";
+      $("authors-note").textContent = "Authors with at least 2 papers in the database, and the authors of the conference talks whose paper was found (marked talk). "
+        + "Their other works are only counted, not collected.";
+      $("slider").max = Math.max(1, ...d.authors.map(a => a.all));
+      $("slider").addEventListener("input", () => authors(d)); $("find").addEventListener("input", () => authors(d));
+      authors(d);
+    }).catch(() => { $("status").textContent = "The analysis could not be loaded."; });
+  </script>
+{% endblock %}

@@ -1,4 +1,3 @@
-import json
 import logging
 from pathlib import Path
 
@@ -9,7 +8,9 @@ from fastapi.templating import Jinja2Templates
 from embeddings import Embedder, EmbeddingError
 from pipeline.errors import PipelineError
 from pipeline.state import State, load_state
+from sources import SourceError
 from store import EntityType, Hit, StoreError, VectorStore
+from web.analysis import Analysis
 from web.authormap import AuthorMap, PaperMap
 from web.names import normalize_name
 
@@ -32,12 +33,20 @@ def _author_href(author_id: str) -> str:
     return f"/author/{author_id}"
 
 
+def _paper_href(paper_id: str) -> str:
+    return f"https://openalex.org/{paper_id.removeprefix('paper:')}"
+
+
 def _card(rank: int, hit: Hit) -> dict:
     meta = hit.metadata
     details = [str(meta[k]) for k in ("year", "journal", "authors") if meta.get(k)]
     if meta.get("papers"):
         details.append(f"{meta['papers']} papers in the database")
-    href = _author_href(hit.id.removeprefix("author:")) if hit.type == "author" else None
+    href = None
+    if hit.type == "author":
+        href = _author_href(hit.id.removeprefix("author:"))
+    elif hit.type == "paper":
+        href = _paper_href(hit.id)
     return {
         "rank": rank,
         "title": str(meta.get("title") or meta.get("name") or hit.id),
@@ -73,13 +82,13 @@ def _merge_author_cards(cards: list[dict], limit: int, exclude_name: str | None 
     return result
 
 
-def create_app(embedder: Embedder, store: VectorStore, field_name: str, state_path: Path) -> FastAPI:
+def create_app(embedder: Embedder, store: VectorStore, field_name: str, state_path: Path, analysis: Analysis) -> FastAPI:
     app = FastAPI(title=field_name, docs_url=None, redoc_url=None, openapi_url=None)
     templates = Jinja2Templates(directory=TEMPLATES)
 
     def page(request: Request, template: str, status_code: int = 200, **context) -> HTMLResponse:
         counts = {label: store.count(kind) for kind, label in TYPES}
-        context = {"field": field_name, "counts": counts, "q": "", "name": "", "has_trial": trial_path.exists(), **context}
+        context = {"field": field_name, "counts": counts, "q": "", "name": "", **context}
         return templates.TemplateResponse(request, template, context, status_code=status_code)
 
     def read_state() -> State:
@@ -94,23 +103,19 @@ def create_app(embedder: Embedder, store: VectorStore, field_name: str, state_pa
     def home(request: Request) -> HTMLResponse:
         return page(request, "search.html", groups=None, error=None)
 
-    trial_path = state_path.parent / "trial.json"  # written by python -m trial, next to the trial's state
+    @app.get("/analysis", response_class=HTMLResponse)
+    def analysis_page(request: Request) -> HTMLResponse:
+        return page(request, "analysis.html")
 
-    @app.get("/trial", response_class=HTMLResponse)
-    def trial(request: Request) -> HTMLResponse:
-        """The trial, step by step: from one journal's start year forward, and whether its latest issue was reached."""
+    @app.get("/analysis/data")
+    def analysis_data() -> JSONResponse:
+        """Started from, fetched, accepted, and the share of each journal's and author's works in the database."""
         try:
-            data = json.loads(trial_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            data = None
-        return page(request, "trial.html", trial=data)
-
-    @app.get("/selectivity", response_class=HTMLResponse)
-    def selectivity(request: Request) -> HTMLResponse:
-        """How selective the collection is: of the new candidates each source brought, how many entered."""
-        state = read_state()
-        rows = [{"source": source, **s.model_dump(), "new": s.new, "rate": s.rate} for source, s in state.selectivity.items()]
-        return page(request, "selectivity.html", rows=rows, last_run=state.last_run)
+            data = analysis.data()
+        except (SourceError, StoreError, PipelineError) as exc:
+            log.warning("Analysis failed: %s", exc)
+            return JSONResponse({"message": "The numbers are temporarily unavailable. Please try again in a minute."}, status_code=503)
+        return JSONResponse(data or {"message": "Nothing has been collected yet (run.bat)."})
 
     @app.get("/search", response_class=HTMLResponse)
     def search(request: Request, q: str = "") -> HTMLResponse:
@@ -177,7 +182,7 @@ def create_app(embedder: Embedder, store: VectorStore, field_name: str, state_pa
                 item = store.get(paper_id)
                 if item is not None:
                     papers.append({"title": item.metadata.get("title", paper_id), "year": item.metadata.get("year"),
-                                   "journal": item.metadata.get("journal")})
+                                   "journal": item.metadata.get("journal"), "href": _paper_href(paper_id)})
             papers.sort(key=lambda p: -(p["year"] or 0))
             display_name = entity.name if entity else str(record.metadata.get("name", author_id))
             nearby_authors, nearby_papers = [], []
